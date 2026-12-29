@@ -9,19 +9,27 @@
 
 ## Terminus — tipografía
 
-- **Qué se usa:** `Terminus.ttf` y `Terminus-Bold.ttf` servidos localmente desde `public/fonts/terminus/`, más `@font-face` en `src/styles.css`.
+- **Qué se usa:** `Terminus.ttf` y `Terminus-Bold.ttf` servidos localmente desde `public/fonts/terminus/` (`@font-face` en `app/globals.css`).
 - **Licencia:** SIL Open Font License 1.1. El texto está en `public/fonts/terminus/COPYING`.
 - También se usa Terminus Bold para generar las portadas demo con PIL.
 
 ## Formato `.sloopsong` / SLOOP
 
 - El formato de archivo `.sloopsong` y los proyectos `FUN6` pertenecen al firmware **SLOOP** (FM-1), publicado bajo GPL-3.0.
-- SloopHub **no copia código GPL-3.0** de SLOOP: el parser (`server/sloopsong.ts`) y el generador de semillas (`scripts/build_seed_assets.py`) son implementaciones propias basadas únicamente en la descripción pública del formato (documentación `SLOOP.md` y definiciones de constantes consultadas como referencia de formato).
+- SloopHub **no copia código GPL-3.0** de SLOOP: el parser (`lib/sloopsong.ts`) y el generador de semillas (`scripts/build_seed_assets.py`) son implementaciones propias basadas únicamente en la descripción pública del formato (documentación `SLOOP.md` y definiciones de constantes consultadas como referencia de formato).
 - El archivo `public/sample/techno01.sloopsong` es un proyecto del usuario, no un asset de SLOOP.
 - SloopHub no está afiliado a SLOOP, Felucca ni M-VAVE.
 
-## Otras herramientas usadas solo en desarrollo (no se distribuyen en runtime)
+## Dependencias de runtime (npm)
 
-- **better-sqlite3** (MIT), **Express** (MIT), **multer** (MIT), **Zod** (MIT), **React** (MIT), **Vite** (MIT), **TypeScript** (Apache-2.0), **supertest** (MIT).
+- **Next.js** (MIT), **React** y **React DOM** (MIT): framework y UI.
+- **postgres** / postgres.js (Unlicense): cliente PostgreSQL.
+- **@electric-sql/pglite** (Apache-2.0): PostgreSQL en WASM para desarrollo y tests locales.
+- **Tailwind CSS** y **@tailwindcss/postcss** (MIT): estilos.
+
+## Herramientas usadas solo en desarrollo (no se distribuyen en runtime)
+
+- **TypeScript** (Apache-2.0), **tsx** (MIT), **@types/*** (MIT / Apache-2.0 según paquete).
 - **Pillow** (MIT-CMU) y **numpy** (BSD-3-Clause) para generar portadas y audio demo; **ffmpeg** (LGPL/GPL según build) para codificar los MP3 de vista previa.
 - Las vistas previas MP3 son síntesis aproximadas del patrón del `.sloopsong`, no el motor FM-1.
+- Cloudflare R2: sin SDK instalado en esta fase; `lib/storage.ts` solo resuelve URLs públicas por variables de entorno.

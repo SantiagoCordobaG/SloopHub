@@ -552,7 +552,6 @@ def main() -> None:
 
     manifest: dict = {
         "description": "Datos demo ficticios de SloopHub. Las vistas previas de audio son una síntesis web aproximada del patrón, no el motor FM-1.",
-        "demoPassword": DEMO_PASSWORD,
         "users": [
             {"username": u[0], "displayName": u[1], "bio": u[2], "createdAt": u[3]}
             for u in USERS

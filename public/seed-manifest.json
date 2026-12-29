@@ -1,6 +1,5 @@
 {
   "description": "Datos demo ficticios de SloopHub. Las vistas previas de audio son una síntesis web aproximada del patrón, no el motor FM-1.",
-  "demoPassword": "sloophub-demo",
   "users": [
     {
       "username": "santi_c",
