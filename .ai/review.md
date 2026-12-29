@@ -90,3 +90,44 @@
   - Capturas nuevas: `.ai/screenshots/centered-home-1920.png`, `centered-help-1920.png` (y variantes 1536). Revisadas visualmente: contenido centrado y equilibrado.
 - `npm run typecheck` → exit 0; `npm run build` → exit 0 (CSS 46.35 kB, JS 354.78 kB).
 - Estado: corregido y verificado.
+
+## Ronda 4 — Fase 2 / bloque 1: base Next.js + PostgreSQL + seed + parser
+- Fecha: 2026-12-29 12:30 -05. Worktree: `SloopHub-next-migration`, rama `migration/next-supabase` (base commit `6f53493`, etiqueta `v0.1-vite` en la entrega anterior).
+- Verificado por el director en el worktree:
+  - `npm run db:reset` sin `DATABASE_URL` → PGlite local recreado en `data/pglite`; **8 perfiles, 12 canciones, 53 likes, 3 listas (2 públicas), 13 canciones en listas**.
+  - `npm test` → **22/22** (6 parser + tests de storage y consultas con migración SQL real y seed en PGlite en memoria).
+  - `npm run typecheck` → exit 0.
+  - `npm run build` sin variables de entorno → exit 0; `.next/BUILD_ID` generado; el build no crea `data/`.
+  - `next start -p 3010` con PGlite sembrado → `GET /` 200 con cabeceras de seguridad básicas y conteos de BD.
+- Archivos auditados: `package.json`, `next.config.ts`, `postcss.config.mjs`, `tsconfig.json`, `.env.example`, `app/globals.css`, `lib/db.ts`, `lib/queries.ts`, `lib/types.ts`, `lib/sloopsong.ts`, `lib/seed.ts`, `lib/migrate.ts`, `lib/storage.ts`, `scripts/db.ts`, `supabase/migrations/0001_init.sql`, `tests/*.test.ts`, `README.md`, `THIRD_PARTY.md`.
+- Fortalezas: SQL 100 % parametrizado con `ILIKE ... ESCAPE '\'` y test de `%`/`_`; listas privadas filtradas explícitamente en todas las consultas públicas; RLS habilitado con 5 políticas SELECT (lists solo públicas; list_songs solo de listas públicas) y sin políticas de escritura; UUIDs deterministas para seeds; PGlite/postgres cargados dinámicamente; `next build` no toca BD; parser GPL-free portado con sus tests; migración SQL re-aplicable; `db:reset` se niega a correr con `DATABASE_URL`.
+- Hallazgos:
+  - **[NO VERIFICADO — esperado]** Conexión real a Supabase (`DATABASE_URL`, pooler, SSL, SQL Editor) y RLS con roles `anon`/`authenticated`: no hay credenciales. Verificado el mismo SQL en PGlite y el catálogo RLS (`relrowsecurity` + políticas); `postgres.js` con `prepare:false/max:1/ssl:'require'`.
+  - **[NO VERIFICADO — esperado]** R2 real: sin SDK/credenciales; `lib/storage.ts` solo configuración/URLs (tests). Subida R2 queda para la fase de auth.
+  - **[MENOR — ABIERTO]** `lib/storage.ts::publicUrl` interpreta como clave del bucket cualquier ruta que no sea URL absoluta cuando R2 está configurado; si en el futuro conviven assets locales `/covers/...` y R2, revisar (el seed usa rutas root-relative). No afecta a esta fase (R2 no se usa en lecturas).
+  - **[MENOR — ABIERTO]** `next dev` no se probó en este bloque (sí `next build` + `next start` con PGlite); se verificará en el bloque 2.
+  - **[NOTA]** En Vercel con PGlite no es viable (filesystem efímero): en producción debe existir `DATABASE_URL` de Supabase. Documentado en README.
+- Estado: bloque 1 aprobado; bloque 2 (interfaz Next.js solo lectura) en curso.
+
+## Ronda 5 — Fase 2 / bloque 2: interfaz Next.js solo lectura y verificación final
+- Fecha: 2026-12-29 13:15 -05. Worktree: `SloopHub-next-migration` (rama `migration/next-supabase`), luego integrado en `master`.
+- Verificado por el director en el worktree:
+  - `npm run db:reset` (sin env) → 8 perfiles, 12 canciones, 53 likes, 3 listas (2 públicas), 13 en listas.
+  - `npm test` → **22/22**; `npm run typecheck` → exit 0; `npm run build` sin variables de entorno → exit 0 (páginas con BD marcadas `force-dynamic`; el build no toca la BD).
+  - `next start -p 3010` con PGlite sembrado: 200 en `/`, `/library`, `/song/techno01`, `/explore`, `/library/lists`, `/u/santi_c`, `/upload`, `/help`; 404 en `/song/no-existe`, `/u/no_existe`, lista privada `Quiero hacerlas` (sin filtrar su nombre) y `/api/auth/me`; cabeceras `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy`, `Permissions-Policy`; sin `X-Powered-By`.
+  - `next dev -p 3015/3016` con PGlite → arranca en ~0.9 s y sirve `/library` 200. Detectado que Next 16 generaba `AGENTS.md` en `next dev`; corregido con `agentRules: false` + `experimental.agentUpgrade: false` en `next.config.ts` y `AGENTS.md` eliminado; re-probado: no se regenera.
+  - **Auditoría Playwright propia sobre el build real** (`/tmp/opencode/e2e/migration-audit.cjs`): **193/193 comprobaciones OK**, 0 `pageerror`, 0 errores JS; 4 respuestas 404 esperadas por las URLs inexistentes consultadas a propósito (`/api/auth/me`, canción/perfil inexistentes, lista privada). 0 overflow horizontal en 360/390/768/1024/1200/1279/1440/1920 para `/`, `/library`, `/song/techno01`, `/library/lists`, `/upload`, `/help`.
+  - Flujos verificados: Home con hero reproducible; play en Home → barra inferior y audio; navegación cliente con `next/link` a `/explore` mantiene `audio.paused === false` y misma fuente; Espacio pausa/reanuda; `/library` 12 cards, búsqueda "Techno" → `Techno01` y `Rumble Machine`, filtro género Techno → 2, vista lista 12 filas, "Con vista previa", chip limpia filtros, sidebar solo listas públicas (Techno, Para cover; sin Quiero hacerlas); ficha `techno01` con creador `Santiago Cárdenas @santi_c`, `9 likes recibidos`, `2 canciones`, 4 secciones, 4 pistas, `download` → `/seeds/techno01.sloopsong`, descarga real, likes estáticos, nota de solo lectura, enlace a lista pública Techno, sidebar 236 px; enlace en sidebar de ficha → `/library?genre=Techno` con 2 cards; listas públicas 2 (sin Quiero hacerlas), detalle Techno 3 canciones, sin botones de edición; perfil `santi_c` (9 likes, 2 canciones, 2 listas públicas, sin acciones de cuenta visibles); `/upload` sin `<form>`, input file ni submit; `/help` sin credenciales de la entrega anterior, con aviso de solo lectura y créditos; metadatos `Techno01 · Santiago Cárdenas — SloopHub`.
+  - Móvil 390×844: 3 pestañas (`Inicio`, `Buscar`, `Tu biblioteca`), cabecera compacta sin login, mini-reproductor 66 px encima de pestañas (y 714+66=780), audio persiste al navegar a Buscar y a la ficha; bottom sheet de filtros sin ids duplicados, labels visibles y cierre funcional; ficha sin sidebar; overflow 0 en 360/390/768.
+  - Home y Help centradas a 1920 (márgenes iguales: Home `.page` x=280 ancho 1360; Help x=440 ancho 1040). A11y: un `h1` por página, `aria-labelledby` válidos, sin ids duplicados (incluido sheet abierto), imágenes con `alt`, botones/enlaces con nombre accesible.
+  - Sin auth ni escritura: sin botones `Entrar`/`Crear cuenta`/`Cerrar sesión`, likes interactivos, `Añadir a lista`, `Nueva lista`, editar/eliminar; sin `/api/auth/*`; `localStorage` solo volumen/mute; la lista privada no aparece en consultas públicas y su URL da 404.
+  - Capturas revisadas visualmente: `migration-desktop-home|library|song|upload|help|home-1920|help-1920`, `migration-mobile-home|song|library|lists|filters`, `audit-migration-*`. La identidad visual se mantiene: negro/verde neón, Terminus, Fukiai, sidebar + grid, ficha con sidebar ≥1200 y creador/likes bajo la portada, pistas de colores, mini-reproductor sobre pestañas.
+- Hallazgos:
+  - **[MENOR → RESUELTO]** `next dev` de Next 16 generaba `AGENTS.md` y avisos de upgrade; desactivado en `next.config.ts`; verificado que no se regenera.
+  - **[MENOR → RESUELTO]** `scripts/db.ts` no cargaba `.env.local` (Next sí); añadido `process.loadEnvFile('.env.local'|'.env')` con prioridad para variables del shell; documentado en README.
+  - **[MENOR → RESUELTO]** `public/seed-manifest.json` conservaba `demoPassword` de la fase con auth; eliminado del manifiesto, del generador y del tipo de seed.
+  - **[MENOR — ABIERTO/documented]** `/library` no tiene paginación visible: muestra hasta 24 canciones (semilla 12); la consulta soporta `limit/offset` hasta 60. Documentado en README; añadir «Cargar más» cuando crezca la comunidad.
+  - **[MENOR — ABIERTO/documented]** Sin CSP estricta (Next inyecta scripts de hidratación); se mantienen cabeceras básicas. Documentado en README para la fase de auth/producción.
+  - **[SUGERENCIA]** `NEXT_PUBLIC_SITE_URL` está en `.env.example` pero aún no se usa en el código; reservado para metadata/canonical.
+  - **[NO VERIFICADO — esperado]** Supabase real (conexión `postgres.js`, pooler, SQL Editor, RLS con roles `anon`/`authenticated`) y R2 real/subida: sin credenciales. Verificado el mismo SQL/seed/consultas con PGlite y tests de config de storage.
+- Estado: **fase 2 aprobada** para integrar y desplegar en Vercel con Supabase `DATABASE_URL`; pendientes de credenciales Supabase/R2 y de la siguiente fase (auth, RLS de escritura, subida R2, paginación y CSP).
