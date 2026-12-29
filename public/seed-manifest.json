@@ -1,0 +1,685 @@
+{
+  "description": "Datos demo ficticios de SloopHub. Las vistas previas de audio son una síntesis web aproximada del patrón, no el motor FM-1.",
+  "demoPassword": "sloophub-demo",
+  "users": [
+    {
+      "username": "santi_c",
+      "displayName": "Santiago Cárdenas",
+      "bio": "Demo · techno y secuenciadores en Cali.",
+      "createdAt": "2026-11-01T10:00:00.000Z"
+    },
+    {
+      "username": "luna_wires",
+      "displayName": "Luna Herrera",
+      "bio": "Demo · cables, trance y noches largas.",
+      "createdAt": "2026-11-02T11:30:00.000Z"
+    },
+    {
+      "username": "kilo_byte",
+      "displayName": "Kilo Restrepo",
+      "bio": "Demo · máquinas de baile y bajos sucios.",
+      "createdAt": "2026-11-03T09:15:00.000Z"
+    },
+    {
+      "username": "mara_fm",
+      "displayName": "Mara Salazar",
+      "bio": "Demo · synthwave y melodías de neón.",
+      "createdAt": "2026-11-04T18:45:00.000Z"
+    },
+    {
+      "username": "oscar_sine",
+      "displayName": "Óscar Beltrán",
+      "bio": "Demo · trance melódico y arpegios.",
+      "createdAt": "2026-11-05T13:20:00.000Z"
+    },
+    {
+      "username": "nina_pulse",
+      "displayName": "Nina Cuervo",
+      "bio": "Demo · cintas gastadas y ritmos lentos.",
+      "createdAt": "2026-11-06T08:10:00.000Z"
+    },
+    {
+      "username": "teo_drift",
+      "displayName": "Teo Lozano",
+      "bio": "Demo · ambientes y paisajes extensos.",
+      "createdAt": "2026-11-07T16:05:00.000Z"
+    },
+    {
+      "username": "julia_mod",
+      "displayName": "Julia Pardo",
+      "bio": "Demo · house casero y lo-fi.",
+      "createdAt": "2026-11-08T12:40:00.000Z"
+    }
+  ],
+  "songs": [
+    {
+      "slug": "techno01",
+      "title": "Techno01",
+      "genre": "Techno",
+      "bpm": 132,
+      "firmware": "FELUCCA SLOOP 2.8.5",
+      "creator": "santi_c",
+      "description": "Archivo real de techno grabado en el FM-1: bajo ANALOG, lead GRAIN, acordes SAMPLE y batería en cuatro secciones A–D.",
+      "tags": [
+        "techno",
+        "hardware",
+        "fm1"
+      ],
+      "createdAt": "2026-12-28T20:15:00.000Z",
+      "file": "public/seeds/techno01.sloopsong",
+      "cover": "public/covers/techno01.webp",
+      "audio": "public/audio/techno01.mp3",
+      "durationSec": 29.09,
+      "real": true,
+      "likes": [
+        "luna_wires",
+        "kilo_byte",
+        "mara_fm",
+        "oscar_sine",
+        "nina_pulse"
+      ]
+    },
+    {
+      "slug": "neon-circuit",
+      "title": "Neon Circuit",
+      "genre": "Electro",
+      "bpm": 128,
+      "firmware": "FELUCCA SLOOP 2.8.3",
+      "creator": "luna_wires",
+      "description": "Electro de circuitos abiertos: bajos cortantes y arpegios que parpadean como neón.",
+      "tags": [
+        "electro",
+        "arpegio",
+        "noche"
+      ],
+      "createdAt": "2026-12-27T18:40:00.000Z",
+      "file": "public/seeds/neon-circuit.sloopsong",
+      "cover": "public/covers/neon-circuit.webp",
+      "audio": "public/audio/neon-circuit.mp3",
+      "durationSec": 30.0,
+      "real": false,
+      "likes": [
+        "santi_c",
+        "kilo_byte",
+        "mara_fm",
+        "julia_mod"
+      ]
+    },
+    {
+      "slug": "afterglow",
+      "title": "Afterglow",
+      "genre": "Synthwave",
+      "bpm": 104,
+      "firmware": "FELUCCA SLOOP 2.8.1",
+      "creator": "mara_fm",
+      "description": "Resplandor de carretera al atardecer, con pads lentos y una melodía que se queda.",
+      "tags": [
+        "synthwave",
+        "pads",
+        "retro"
+      ],
+      "createdAt": "2026-12-22T21:05:00.000Z",
+      "file": "public/seeds/afterglow.sloopsong",
+      "cover": "public/covers/afterglow.webp",
+      "audio": "public/audio/afterglow.mp3",
+      "durationSec": 36.92,
+      "real": false,
+      "likes": [
+        "santi_c",
+        "luna_wires",
+        "oscar_sine",
+        "nina_pulse",
+        "teo_drift",
+        "julia_mod"
+      ]
+    },
+    {
+      "slug": "midnight-static",
+      "title": "Midnight Static",
+      "genre": "Lo-Fi",
+      "bpm": 88,
+      "firmware": "FELUCCA SLOOP 2.7.2",
+      "creator": "nina_pulse",
+      "description": "Cinta gastada a medianoche: estática suave, acordes apagados y un pulso que respira.",
+      "tags": [
+        "lofi",
+        "cinta",
+        "calma"
+      ],
+      "createdAt": "2026-12-18T23:30:00.000Z",
+      "file": "public/seeds/midnight-static.sloopsong",
+      "cover": "public/covers/midnight-static.webp",
+      "audio": "public/audio/midnight-static.mp3",
+      "durationSec": 43.64,
+      "real": false,
+      "likes": [
+        "santi_c",
+        "mara_fm",
+        "teo_drift",
+        "julia_mod"
+      ]
+    },
+    {
+      "slug": "alone-in-orbit",
+      "title": "Alone in Orbit",
+      "genre": "Ambient",
+      "bpm": 80,
+      "firmware": "FELUCCA SLOOP 2.8.0",
+      "creator": "teo_drift",
+      "description": "Deriva orbital en compases largos; texturas GRAIN y silencios que pesan.",
+      "tags": [
+        "ambient",
+        "espacio",
+        "lento"
+      ],
+      "createdAt": "2026-12-12T05:20:00.000Z",
+      "file": "public/seeds/alone-in-orbit.sloopsong",
+      "cover": "public/covers/alone-in-orbit.webp",
+      "audio": "public/audio/alone-in-orbit.mp3",
+      "durationSec": 48.0,
+      "real": false,
+      "likes": [
+        "luna_wires",
+        "mara_fm",
+        "nina_pulse",
+        "oscar_sine"
+      ]
+    },
+    {
+      "slug": "rumble-machine",
+      "title": "Rumble Machine",
+      "genre": "Techno",
+      "bpm": 140,
+      "firmware": "FELUCCA SLOOP 2.8.5",
+      "creator": "kilo_byte",
+      "description": "Máquina de golpes secos a 140 BPM para horas punta.",
+      "tags": [
+        "techno",
+        "140bpm",
+        "club"
+      ],
+      "createdAt": "2026-12-10T22:10:00.000Z",
+      "file": "public/seeds/rumble-machine.sloopsong",
+      "cover": "public/covers/rumble-machine.webp",
+      "audio": "public/audio/rumble-machine.mp3",
+      "durationSec": 27.43,
+      "real": false,
+      "likes": [
+        "santi_c",
+        "luna_wires",
+        "julia_mod",
+        "nina_pulse",
+        "oscar_sine"
+      ]
+    },
+    {
+      "slug": "chill-window",
+      "title": "Chill Window",
+      "genre": "Lo-Fi",
+      "bpm": 92,
+      "firmware": "FELUCCA SLOOP 2.8.2",
+      "creator": "julia_mod",
+      "description": "Una ventana abierta y la ciudad de fondo; ritmo suave para estudiar.",
+      "tags": [
+        "lofi",
+        "estudio",
+        "suave"
+      ],
+      "createdAt": "2026-12-05T15:55:00.000Z",
+      "file": "public/seeds/chill-window.sloopsong",
+      "cover": "public/covers/chill-window.webp",
+      "audio": "public/audio/chill-window.mp3",
+      "durationSec": 41.74,
+      "real": false,
+      "likes": [
+        "santi_c",
+        "nina_pulse",
+        "mara_fm"
+      ]
+    },
+    {
+      "slug": "cali-dusk",
+      "title": "Cali Dusk",
+      "genre": "House",
+      "bpm": 124,
+      "firmware": "FELUCCA SLOOP 2.7.0",
+      "creator": "santi_c",
+      "description": "House cálido de atardecer, con un bajo saltarín y acordes abiertos.",
+      "tags": [
+        "house",
+        "cali",
+        "atardecer"
+      ],
+      "createdAt": "2026-11-29T19:25:00.000Z",
+      "file": "public/seeds/cali-dusk.sloopsong",
+      "cover": "public/covers/cali-dusk.webp",
+      "audio": "public/audio/cali-dusk.mp3",
+      "durationSec": 30.97,
+      "real": false,
+      "likes": [
+        "luna_wires",
+        "kilo_byte",
+        "julia_mod",
+        "mara_fm"
+      ]
+    },
+    {
+      "slug": "dreamline",
+      "title": "Dreamline",
+      "genre": "Trance",
+      "bpm": 138,
+      "firmware": "FELUCCA SLOOP 2.8.4",
+      "creator": "oscar_sine",
+      "description": "Línea de ensueño con arpegios brillantes y subida constante.",
+      "tags": [
+        "trance",
+        "arpegio",
+        "melodía"
+      ],
+      "createdAt": "2026-11-24T01:10:00.000Z",
+      "file": "public/seeds/dreamline.sloopsong",
+      "cover": "public/covers/dreamline.webp",
+      "audio": "public/audio/dreamline.mp3",
+      "durationSec": 27.83,
+      "real": false,
+      "likes": [
+        "santi_c",
+        "teo_drift",
+        "kilo_byte",
+        "luna_wires"
+      ]
+    },
+    {
+      "slug": "echo-chamber",
+      "title": "Echo Chamber",
+      "genre": "Progressive",
+      "bpm": 122,
+      "firmware": "FELUCCA SLOOP 2.8.5",
+      "creator": "luna_wires",
+      "description": "Progresivo de cámara lenta: cada capa repite a la anterior.",
+      "tags": [
+        "progressive",
+        "capas",
+        "hipnótico"
+      ],
+      "createdAt": "2026-11-19T20:35:00.000Z",
+      "file": "public/seeds/echo-chamber.sloopsong",
+      "cover": "public/covers/echo-chamber.webp",
+      "audio": "public/audio/echo-chamber.mp3",
+      "durationSec": 31.48,
+      "real": false,
+      "likes": [
+        "mara_fm",
+        "nina_pulse",
+        "santi_c",
+        "oscar_sine",
+        "teo_drift"
+      ]
+    },
+    {
+      "slug": "night-drive",
+      "title": "Night Drive",
+      "genre": "Synthwave",
+      "bpm": 112,
+      "firmware": "FELUCCA SLOOP 2.6.0",
+      "creator": "kilo_byte",
+      "description": "Conducción nocturna con bajos analógicos y luces de neón.",
+      "tags": [
+        "synthwave",
+        "conducción",
+        "neón"
+      ],
+      "createdAt": "2026-11-14T22:50:00.000Z",
+      "file": "public/seeds/night-drive.sloopsong",
+      "cover": "public/covers/night-drive.webp",
+      "audio": "public/audio/night-drive.mp3",
+      "durationSec": 34.29,
+      "real": false,
+      "likes": [
+        "santi_c",
+        "mara_fm",
+        "julia_mod",
+        "luna_wires",
+        "teo_drift"
+      ]
+    },
+    {
+      "slug": "bloom-sequence",
+      "title": "Bloom Sequence",
+      "genre": "House",
+      "bpm": 118,
+      "firmware": "FELUCCA SLOOP 2.8.3",
+      "creator": "mara_fm",
+      "description": "Secuencia que florece compás a compás, luminosa y directa.",
+      "tags": [
+        "house",
+        "floración",
+        "verano"
+      ],
+      "createdAt": "2026-11-08T17:15:00.000Z",
+      "file": "public/seeds/bloom-sequence.sloopsong",
+      "cover": "public/covers/bloom-sequence.webp",
+      "audio": "public/audio/bloom-sequence.mp3",
+      "durationSec": 32.54,
+      "real": false,
+      "likes": [
+        "santi_c",
+        "nina_pulse",
+        "oscar_sine",
+        "kilo_byte"
+      ]
+    }
+  ],
+  "likes": [
+    {
+      "username": "luna_wires",
+      "slug": "techno01",
+      "createdAt": "2026-12-28T10:00:00.000Z"
+    },
+    {
+      "username": "kilo_byte",
+      "slug": "techno01",
+      "createdAt": "2026-12-28T11:07:00.000Z"
+    },
+    {
+      "username": "mara_fm",
+      "slug": "techno01",
+      "createdAt": "2026-12-28T12:14:00.000Z"
+    },
+    {
+      "username": "oscar_sine",
+      "slug": "techno01",
+      "createdAt": "2026-12-28T13:21:00.000Z"
+    },
+    {
+      "username": "nina_pulse",
+      "slug": "techno01",
+      "createdAt": "2026-12-28T14:28:00.000Z"
+    },
+    {
+      "username": "santi_c",
+      "slug": "neon-circuit",
+      "createdAt": "2026-12-28T10:00:00.000Z"
+    },
+    {
+      "username": "kilo_byte",
+      "slug": "neon-circuit",
+      "createdAt": "2026-12-28T11:07:00.000Z"
+    },
+    {
+      "username": "mara_fm",
+      "slug": "neon-circuit",
+      "createdAt": "2026-12-28T12:14:00.000Z"
+    },
+    {
+      "username": "julia_mod",
+      "slug": "neon-circuit",
+      "createdAt": "2026-12-28T13:21:00.000Z"
+    },
+    {
+      "username": "santi_c",
+      "slug": "afterglow",
+      "createdAt": "2026-12-28T10:00:00.000Z"
+    },
+    {
+      "username": "luna_wires",
+      "slug": "afterglow",
+      "createdAt": "2026-12-28T11:07:00.000Z"
+    },
+    {
+      "username": "oscar_sine",
+      "slug": "afterglow",
+      "createdAt": "2026-12-28T12:14:00.000Z"
+    },
+    {
+      "username": "nina_pulse",
+      "slug": "afterglow",
+      "createdAt": "2026-12-28T13:21:00.000Z"
+    },
+    {
+      "username": "teo_drift",
+      "slug": "afterglow",
+      "createdAt": "2026-12-28T14:28:00.000Z"
+    },
+    {
+      "username": "julia_mod",
+      "slug": "afterglow",
+      "createdAt": "2026-12-28T15:35:00.000Z"
+    },
+    {
+      "username": "santi_c",
+      "slug": "midnight-static",
+      "createdAt": "2026-12-28T10:00:00.000Z"
+    },
+    {
+      "username": "mara_fm",
+      "slug": "midnight-static",
+      "createdAt": "2026-12-28T11:07:00.000Z"
+    },
+    {
+      "username": "teo_drift",
+      "slug": "midnight-static",
+      "createdAt": "2026-12-28T12:14:00.000Z"
+    },
+    {
+      "username": "julia_mod",
+      "slug": "midnight-static",
+      "createdAt": "2026-12-28T13:21:00.000Z"
+    },
+    {
+      "username": "luna_wires",
+      "slug": "alone-in-orbit",
+      "createdAt": "2026-12-28T10:00:00.000Z"
+    },
+    {
+      "username": "mara_fm",
+      "slug": "alone-in-orbit",
+      "createdAt": "2026-12-28T11:07:00.000Z"
+    },
+    {
+      "username": "nina_pulse",
+      "slug": "alone-in-orbit",
+      "createdAt": "2026-12-28T12:14:00.000Z"
+    },
+    {
+      "username": "oscar_sine",
+      "slug": "alone-in-orbit",
+      "createdAt": "2026-12-28T13:21:00.000Z"
+    },
+    {
+      "username": "santi_c",
+      "slug": "rumble-machine",
+      "createdAt": "2026-12-28T10:00:00.000Z"
+    },
+    {
+      "username": "luna_wires",
+      "slug": "rumble-machine",
+      "createdAt": "2026-12-28T11:07:00.000Z"
+    },
+    {
+      "username": "julia_mod",
+      "slug": "rumble-machine",
+      "createdAt": "2026-12-28T12:14:00.000Z"
+    },
+    {
+      "username": "nina_pulse",
+      "slug": "rumble-machine",
+      "createdAt": "2026-12-28T13:21:00.000Z"
+    },
+    {
+      "username": "oscar_sine",
+      "slug": "rumble-machine",
+      "createdAt": "2026-12-28T14:28:00.000Z"
+    },
+    {
+      "username": "santi_c",
+      "slug": "chill-window",
+      "createdAt": "2026-12-28T10:00:00.000Z"
+    },
+    {
+      "username": "nina_pulse",
+      "slug": "chill-window",
+      "createdAt": "2026-12-28T11:07:00.000Z"
+    },
+    {
+      "username": "mara_fm",
+      "slug": "chill-window",
+      "createdAt": "2026-12-28T12:14:00.000Z"
+    },
+    {
+      "username": "luna_wires",
+      "slug": "cali-dusk",
+      "createdAt": "2026-12-28T10:00:00.000Z"
+    },
+    {
+      "username": "kilo_byte",
+      "slug": "cali-dusk",
+      "createdAt": "2026-12-28T11:07:00.000Z"
+    },
+    {
+      "username": "julia_mod",
+      "slug": "cali-dusk",
+      "createdAt": "2026-12-28T12:14:00.000Z"
+    },
+    {
+      "username": "mara_fm",
+      "slug": "cali-dusk",
+      "createdAt": "2026-12-28T13:21:00.000Z"
+    },
+    {
+      "username": "santi_c",
+      "slug": "dreamline",
+      "createdAt": "2026-12-28T10:00:00.000Z"
+    },
+    {
+      "username": "teo_drift",
+      "slug": "dreamline",
+      "createdAt": "2026-12-28T11:07:00.000Z"
+    },
+    {
+      "username": "kilo_byte",
+      "slug": "dreamline",
+      "createdAt": "2026-12-28T12:14:00.000Z"
+    },
+    {
+      "username": "luna_wires",
+      "slug": "dreamline",
+      "createdAt": "2026-12-28T13:21:00.000Z"
+    },
+    {
+      "username": "mara_fm",
+      "slug": "echo-chamber",
+      "createdAt": "2026-12-28T10:00:00.000Z"
+    },
+    {
+      "username": "nina_pulse",
+      "slug": "echo-chamber",
+      "createdAt": "2026-12-28T11:07:00.000Z"
+    },
+    {
+      "username": "santi_c",
+      "slug": "echo-chamber",
+      "createdAt": "2026-12-28T12:14:00.000Z"
+    },
+    {
+      "username": "oscar_sine",
+      "slug": "echo-chamber",
+      "createdAt": "2026-12-28T13:21:00.000Z"
+    },
+    {
+      "username": "teo_drift",
+      "slug": "echo-chamber",
+      "createdAt": "2026-12-28T14:28:00.000Z"
+    },
+    {
+      "username": "santi_c",
+      "slug": "night-drive",
+      "createdAt": "2026-12-28T10:00:00.000Z"
+    },
+    {
+      "username": "mara_fm",
+      "slug": "night-drive",
+      "createdAt": "2026-12-28T11:07:00.000Z"
+    },
+    {
+      "username": "julia_mod",
+      "slug": "night-drive",
+      "createdAt": "2026-12-28T12:14:00.000Z"
+    },
+    {
+      "username": "luna_wires",
+      "slug": "night-drive",
+      "createdAt": "2026-12-28T13:21:00.000Z"
+    },
+    {
+      "username": "teo_drift",
+      "slug": "night-drive",
+      "createdAt": "2026-12-28T14:28:00.000Z"
+    },
+    {
+      "username": "santi_c",
+      "slug": "bloom-sequence",
+      "createdAt": "2026-12-28T10:00:00.000Z"
+    },
+    {
+      "username": "nina_pulse",
+      "slug": "bloom-sequence",
+      "createdAt": "2026-12-28T11:07:00.000Z"
+    },
+    {
+      "username": "oscar_sine",
+      "slug": "bloom-sequence",
+      "createdAt": "2026-12-28T12:14:00.000Z"
+    },
+    {
+      "username": "kilo_byte",
+      "slug": "bloom-sequence",
+      "createdAt": "2026-12-28T13:21:00.000Z"
+    }
+  ],
+  "lists": [
+    {
+      "owner": "santi_c",
+      "name": "Techno",
+      "isPublic": true,
+      "description": "Techno para probar bajos y baterías en el FM-1.",
+      "createdAt": "2026-12-01T10:00:00.000Z",
+      "updatedAt": "2026-12-27T12:00:00.000Z",
+      "songs": [
+        "techno01",
+        "rumble-machine",
+        "night-drive"
+      ]
+    },
+    {
+      "owner": "santi_c",
+      "name": "Quiero hacerlas",
+      "isPublic": false,
+      "description": "Referencias pendientes de versionar (lista privada).",
+      "createdAt": "2026-12-02T10:00:00.000Z",
+      "updatedAt": "2026-12-26T12:00:00.000Z",
+      "songs": [
+        "afterglow",
+        "cali-dusk",
+        "dreamline",
+        "echo-chamber",
+        "neon-circuit"
+      ]
+    },
+    {
+      "owner": "santi_c",
+      "name": "Para cover",
+      "isPublic": true,
+      "description": "Canciones que me gustaría versionar con mi propio sonido.",
+      "createdAt": "2026-12-03T10:00:00.000Z",
+      "updatedAt": "2026-12-25T12:00:00.000Z",
+      "songs": [
+        "midnight-static",
+        "chill-window",
+        "alone-in-orbit",
+        "bloom-sequence",
+        "afterglow"
+      ]
+    }
+  ]
+}

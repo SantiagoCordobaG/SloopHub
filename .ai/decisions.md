@@ -46,3 +46,18 @@
 - **Decisión:** no añadir LICENSE propia del proyecto en esta entrega; sí las licencias de terceros.
 - **Motivo:** el usuario no definió licencia para el código de SloopHub; no se asume una.
 - **Consecuencia:** queda pendiente que el usuario elija licencia si publica el repositorio.
+
+## 2026-12-29 — D11: migración a Next.js + Supabase Postgres + R2 (sin autenticación)
+- **Decisión:** iniciar la migración al stack de producción del usuario: Next.js 16 App Router + React 19 + TypeScript + Tailwind CSS v4 + PostgreSQL (Supabase) + Cloudflare R2-ready + Vercel, manteniendo npm. En esta fase **no se implementa autenticación**: la web pública es de solo lectura.
+- **Motivo:** el usuario aprobó la entrega Vite/Express y pidió arrancar la migración "lista para desplegar en Vercel" sin auth por ahora.
+- **Consecuencia:** se eliminan Express/SQLite/auth propia; likes, listas personales, subida y "Tu biblioteca" personal quedan desactivados con mensajes claros; se muestran contadores de likes estáticos y listas públicas. Supabase Auth, RLS de escritura y subida a R2 pasan a la siguiente fase. La versión Vite/Express se conserva en la etiqueta `v0.1-vite` / rama `main`.
+
+## 2026-12-29 — D12: PostgreSQL con fallback PGlite y R2 opcional
+- **Decisión:** acceso a datos con `postgres` (postgres.js) cuando exista `DATABASE_URL` (Supabase/Vercel) y con `@electric-sql/pglite` persistente en `data/pglite` para desarrollo local y pruebas cuando no haya `DATABASE_URL`. R2 se integra como adaptador server-only con variables de entorno y fallback local; en esta fase no se usa para escrituras.
+- **Motivo:** no hay credenciales de Supabase/R2 en esta máquina; PGlite permite validar SQL/RLS real (Postgres en WASM) y `next build`/`next start` sin servicios externos. El build de Vercel no debe requerir BD.
+- **Consecuencia:** la conexión real a Supabase y R2 queda sin verificar hasta que el usuario configure las variables; el README documenta el proceso. Las páginas que consultan BD son dinámicas para que `next build` funcione sin `DATABASE_URL`.
+
+## 2026-12-29 — D10: capturas oficiales de referencia en la raíz
+- **Decisión:** `PrincipalPage.png`, `MovilPrincipal.png` y `CancionPage.png` (añadidas por el usuario en la raíz del proyecto) son la referencia visual oficial de esta entrega; se combinan con `.ai/design-spec.md`.
+- **Motivo:** el usuario las agregó al proyecto y pidió que el desarrollo continúe centrado en las interfaces.
+- **Consecuencia:** el frontend debe parecerse en estructura, jerarquía, paleta y densidad a esas capturas, adaptando el contenido de vídeo de la referencia móvil a canciones de SloopHub. No se mueven de la raíz ni se modifican.

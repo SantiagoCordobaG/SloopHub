@@ -156,6 +156,92 @@ Construir la primera entrega de **SloopHub**, una biblioteca web para la comunid
 - Documentación: `.ai/**`, `README.md`, `THIRD_PARTY.md`.
 - Datos en ejecución (ignorados): `data/**`.
 
+---
+
+# Fase 2 — Migración a Next.js + Supabase Postgres + R2 (sin autenticación)
+
+> Iniciada el 2026-12-29 a petición del usuario tras aprobar la entrega Vite/Express. La entrega anterior queda preservada en el commit etiquetado `v0.1-vite` y en la rama `main`; la migración se desarrolla en una rama/worktree aparte y se integra al validarla.
+
+## Objetivo
+
+Migrar SloopHub a **Next.js 16 (App Router) + React 19 + TypeScript + Tailwind CSS v4 + PostgreSQL (Supabase) + Cloudflare R2-ready**, lista para desplegar en **Vercel**, **sin implementar autenticación todavía**.
+
+## Decisiones de alcance (fase 2)
+
+- **Sin autenticación:** no hay login, registro, sesiones, cookies ni Supabase Auth. La web pública es de **solo lectura**.
+- **Qué sigue funcionando:** Inicio, Biblioteca con búsqueda/filtros/orden/grid-lista, ficha de canción con creador y likes totales bajo la portada, reproductor persistente, Explorar, perfiles, listas públicas, descarga `.sloopsong`, ayuda y 404.
+- **Qué se desactiva con mensaje claro (no controles muertos):** likes interactivos (se muestran contadores estáticos), añadir a lista, subida de canciones, "Tu biblioteca" personal. `/upload` muestra una página "Próximamente" explicando que llegará con las cuentas; `/library/lists` muestra las listas públicas de la comunidad y avisa de que las personales llegarán con las cuentas.
+- **Datos:** las semillas actuales (12 canciones, 8 perfiles, 53 likes, 3 listas —2 públicas—, 13 canciones en listas) se migran a PostgreSQL. La lista privada "Quiero hacerlas" existe en BD pero no se expone en la web pública.
+- **Fuera de alcance:** Supabase Auth, RLS de escritura, subida a R2, API de escritura, moderación, despliegue real en Vercel (no hay credenciales), migración de pnpm.
+
+## Requisitos
+
+### M1 — Stack y estructura
+- Next.js 16 App Router + React 19 + TypeScript estricto; Tailwind CSS v4 (`@tailwindcss/postcss`, `@import "tailwindcss"`, tokens en `@theme`); npm.
+- `app/` para rutas, `components/`, `lib/`, `scripts/`, `supabase/`, `public/` para assets existentes.
+- Eliminar la app Vite/Express/SQLite de la rama de migración (`src/`, `server/`, `vite.config.ts`, `tsconfig.server.json`, `index.html`, dependencias express/better-sqlite3/etc.).
+- Scripts: `dev` (next dev, puerto 3000), `build`, `start`, `test`, `typecheck`, `db:reset`, `db:seed`, `db:migrate`.
+
+### M2 — Base de datos PostgreSQL (Supabase) con fallback local PGlite
+- Esquema en `supabase/migrations/0001_init.sql`: `profiles` (id uuid PK, username único, display_name, avatar_seed, bio, created_at), `songs` (id uuid PK, slug único, title, creator_id FK, genre, description, tags text[], bpm, musical_key, duration_sec, firmware, format_version, sections jsonb, tracks jsonb, pattern_length, file_url, file_bytes, cover_url, audio_url, file_crc?, created_at), `likes` (user_id, song_id, created_at, PK), `lists` (id uuid PK, user_id, name, description, is_public, created_at, updated_at), `list_songs` (list_id, song_id, added_at, PK). Índices para slug, género, BPM, firmware, likes y listas.
+- RLS habilitado con políticas **solo de lectura pública**: profiles/songs/likes visibles; lists solo `is_public = true`; list_songs solo los de listas públicas. Sin políticas de escritura. La migración debe ser válida en Supabase SQL Editor y en PGlite.
+- `lib/db.ts`: interfaz `Db` con consultas parametrizadas. Si `DATABASE_URL` está definida, usa `postgres` (postgres.js) con opciones compatibles con Supabase/Vercel (`prepare: false`, pool pequeño, SSL require). Si no, usa `@electric-sql/pglite` persistente en `data/pglite` para desarrollo local y pruebas. `serverExternalPackages` en `next.config.ts` para `postgres` y `@electric-sql/pglite`.
+- `lib/queries.ts`: consultas server-side puras y testeables (reciben `Db`): listado con búsqueda (`q` en título, creador, género, tags, descripción), filtros de género/BPM/firmware/`hasAudio`, orden `popular|newest`, `limit` máx. 60; detalle por slug con likes, creador y `creatorTotalLikes`; relacionadas (mismo género, 4); explorar (trending 6, newest 6, géneros con conteo, creadores con likes totales); listas públicas con collage; detalle de lista pública (privada → null); perfil con canciones, listas públicas, totalLikes y songCount. Nada de SQL concatenado.
+- Los datos de assets se guardan como URLs: `/audio/<slug>.mp3`, `/covers/<slug>.webp`, `/seeds/<slug>.sloopsong`; el modelo admite URLs absolutas de R2 para el futuro.
+- `lib/storage.ts`: adaptador R2-ready (`R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_PUBLIC_BASE_URL`) con URL pública y subida S3; fallback local si no hay R2. En esta fase no se usa para escrituras; incluir tests de configuración/URL. No es obligatorio instalar SDK si se deja una interfaz y se documenta; si se instala, que sea dependencia server-only.
+- Scripts `scripts/db.ts`/`scripts/seed.ts`: aplican migración y siembran desde `public/seed-manifest.json` + parser `.sloopsong` portado a `lib/sloopsong.ts` (key, secciones, pistas, patternLength, formatVersion). UUIDs deterministas para perfiles/canciones/listas. `npm run db:reset` recrea PGlite local y siembra; `npm run db:seed` siembra la BD configurada; `npm run db:migrate` aplica migración. Imprimen conteos.
+
+### M3 — Carga de datos y render en servidor
+- Todas las páginas que consultan BD usan `export const dynamic = 'force-dynamic'` (o equivalente) para que `next build` funcione **sin** `DATABASE_URL`/BD en tiempo de build.
+- Consultas server-side directas; sin rutas `/api` de lectura salvo que sean necesarias (los assets de semillas se sirven desde `public/`).
+- `npm run build` sin variables de entorno debe terminar en 0; `npm run start` con PGlite local sembrado debe servir la app.
+
+### M4 — Interfaz (paridad visual y funcional de solo lectura)
+- Mantener la identidad visual aprobada: negro/verde neón, Terminus/Terminus Bold, iconos Fukiai + corazón propio, páginas centradas en escritorio, sidebar en biblioteca y ficha ≥1200 px, móvil con 3 pestañas y mini-reproductor.
+- Migrar estilos a Tailwind v4 de forma pragmática: tokens en `@theme` y utilidades Tailwind para layout/espaciado donde sea claro; conservar CSS de componentes para las visualizaciones específicas (rejilla de pasos, portadas, pistas). No romper el diseño.
+- Rutas: `/` Inicio; `/library` Biblioteca (búsqueda, filtros, orden, grid/lista, sidebar escritorio, sheet móvil; estado vacío/error); `/song/[slug]` ficha (portada, **creador y likes totales bajo la portada**, reproductor, secciones, pistas, INFO, descarga, contador de likes estático, nota de que los likes/listas personales llegan con cuentas, relacionadas); `/explore`; `/library/lists` (listas públicas + aviso de cuentas); `/library/lists/[id]` (lista pública; privada o inexistente → 404); `/u/[username]` (perfil, canciones, listas públicas); `/upload` (página "Próximamente" con requisitos y explicación, sin formulario); `/help` (actualizada: solo lectura, migración, créditos, aviso de audio aproximado); `not-found` y `error` amables.
+- Cabecera: logo, nav `LIBRARY / EXPLORE / UPLOAD / HELP`, sin `ENTRAR`/`Crear cuenta`; a la derecha un chip discreto `SOLO LECTURA` (y en móvil solo logo). Sin botones muertos.
+- Tarjetas: portada, play, título, creador · género, **contador de likes estático** (no botón), BPM. Ficha: sin botón de like interactivo ni "Añadir a lista"; mostrar likes como dato y una nota clara. No mostrar formularios ni modales de auth.
+- Reproductor persistente: portar `PlayerProvider` + `<audio>` único a cliente Next, con cola, play/pausa, siguiente/anterior, seek, volumen/mute en localStorage, atajo Espacio y mini-reproductor móvil; debe sobrevivir a la navegación cliente entre rutas y no romperse con `next/link`.
+- Enlaces internos con `next/link`; rutas por slug en canciones. Metadatos (`title`, description) por página; `lang="es"`.
+- Accesibilidad: un `h1` por página, landmarks, foco visible, `aria-current`/`aria-pressed`, `aria-labelledby` válidos, alt en portadas, sin overflow horizontal 360–1920, objetivos táctiles ≥44 px, contraste AA.
+
+### M5 — R2-ready y Vercel
+- `.env.example` con `DATABASE_URL`, variables R2 y `NEXT_PUBLIC_SITE_URL`; sin secretos reales.
+- `README.md` actualizado: cómo arrancar en local (PGlite), cómo usar Supabase (crear proyecto, ejecutar `supabase/migrations/0001_init.sql` o `npm run db:migrate`, `DATABASE_URL` del pooler, `npm run db:seed`), cómo desplegar en Vercel (importar repo, env `DATABASE_URL`, build `npm run build`), qué queda pendiente (auth, RLS de escritura, subida R2) y límites.
+- `next.config.ts` con cabeceras básicas de seguridad (`X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy`); no imponer una CSP que rompa Next.
+- Sin procesos en segundo plano ni credenciales en el repo. `next build` y `next start` verificados.
+
+### M6 — Pruebas y auditoría
+- Tests con Node test runner + `tsx` + PGlite en memoria: migración+seed (conteos 12/8/53/3/13; 2 listas públicas), consultas (búsqueda Techno, filtro género, BPM, firmware, hasAudio, orden), ficha `techno01` (BPM 132, 4 secciones, 4 pistas, 5 likes, creador `santi_c`, totalLikes 9), listas públicas (privada no accesible), perfil, explore, parser `.sloopsong` (6 tests existentes), storage R2 config/URL.
+- `npm test`, `npm run typecheck`, `npm run build` (sin env) y `next start` local con PGlite verificados.
+- Auditoría Playwright en 1440×900 y 390×844 (y overflow 360/768/1024/1920): mismas comprobaciones visuales/funcionales de la entrega anterior adaptadas a solo lectura; reproductor persistente en navegación cliente; sin errores JS; sin overflow; capturas en `.ai/screenshots/migration-*.png`.
+- No se puede verificar contra Supabase ni R2 reales sin credenciales: dejarlo explícito en README y en `.ai/review.md`.
+
+## Criterios de aceptación (fase 2)
+
+1. `npm run db:reset` (sin `DATABASE_URL`) → exit 0; imprime 12 canciones, 8 perfiles, 53 likes, 3 listas (2 públicas), 13 canciones en listas.
+2. `npm test` → todos los tests pasan (consultas, seed, parser, storage, seguridad de listas privadas).
+3. `npm run typecheck` → exit 0.
+4. `npm run build` **sin variables de entorno** → exit 0; genera `.next/`.
+5. `npm start` (o `next start`) con PGlite local → `/`, `/library`, `/song/techno01`, `/explore`, `/library/lists`, `/u/santi_c`, `/help`, `/upload` responden 200; `/library/lists/<privada>` y `/song/inexistente` → 404; no existe `/api/auth/*`.
+6. Navegador real: `/library` muestra 12 canciones; búsqueda "Techno" → `Techno01` y `Rumble Machine`; filtro género Techno → 2; ficha `techno01` muestra creador con 9 likes recibidos, 4 secciones, 4 pistas; reproductor suena y persiste al navegar en cliente a `/explore`; móvil 390 con mini-reproductor sobre las 3 pestañas; sin overflow 360–1920; no hay botones de login/registro/like interactivo/subida; consola sin errores JS.
+7. `README.md` y `.env.example` permiten a un tercero: clonar, `npm install`, `npm run db:reset`, `npm run dev`; y desplegar en Vercel con Supabase `DATABASE_URL` y migración aplicada.
+8. `git diff` sin `server/`, `src/` antiguos, `data/`, `.next/`, secretos ni artefactos.
+
+## Riesgos y mitigaciones (fase 2)
+
+- **Sin credenciales Supabase/R2:** se valida con PGlite (Postgres real en WASM) y tests de configuración; la conexión real a Supabase y R2 queda marcada como no verificada hasta que el usuario configure `DATABASE_URL`/R2.
+- **PGlite bajo Next.js:** puede necesitar `serverExternalPackages` y carga dinámica; si da problemas en `next dev`/`next start`, usar un adaptador de datos en scripts y/o `pglite-socket`; documentar. Nunca debe afectar el build de Vercel con `DATABASE_URL`.
+- **Tailwind v4 + CSS heredado:** preflight puede alterar estilos; encapsular el CSS existente y comprobar visualmente. No reescribir las 3.800 líneas a utilidades si no aporta; usar tokens/utilidades donde sea claro.
+- **Next 16 cambios de API** (`params`/`searchParams` Promise): consultar Context7 antes de codificar.
+- **Vercel serverless + Postgres:** usar pooler de Supabase, `prepare:false`, pool pequeño y páginas dinámicas; documentar límites.
+- **Pérdida de la versión anterior:** rama `main` con etiqueta `v0.1-vite` conserva la entrega Vite/Express.
+
+## Archivos previsiblemente afectados (fase 2)
+
+`app/**`, `components/**`, `lib/**`, `scripts/**`, `supabase/**`, `public/**` (assets existentes), `next.config.ts`, `postcss.config.mjs`, `tsconfig.json`, `package.json`, `package-lock.json`, `.env.example`, `README.md`, `THIRD_PARTY.md`, `.ai/**`.
+
 ## Riesgos y mitigaciones
 
 - **Fidelidad del audio:** el navegador no reproduce `.sloopsong`. Mitigación: campo opcional de audio; las semillas usan una síntesis aproximada del patrón, etiquetada como vista previa web; se documenta que no es el motor FM-1.
