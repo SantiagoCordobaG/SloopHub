@@ -1,0 +1,10 @@
+Fukiai
+Copyright (c) 2024-2026 Leo Kuroshita (Hügelton Instruments)
+
+SPDX-License-Identifier: LicenseRef-HPL-1.0
+This file or designated material is governed by the Hügelton Public License, version 1.0.
+See the accompanying LICENSE file for the applicable terms.
+
+Covered files: the SVG icons (svg/), glyphs.json and the other JSON data, the font files built from them, the JavaScript library (src/, dist/), the preview site (docs/) and the build scripts. Third-party dependencies keep their own licenses.
+
+Versions released before 2026-12-01 were published under the MIT License.

@@ -1,0 +1,48 @@
+# SloopHub — decisiones y cambios de alcance
+
+> Registro append-only. Cada entrada: fecha, decisión, motivo, consecuencias.
+
+## 2026-12-29 — D1: stack local full-stack
+- **Decisión:** React 19 + TypeScript + Vite en cliente; Node 22 + Express 5 + SQLite (`better-sqlite3`) en servidor; un solo `package.json`.
+- **Motivo:** el repo no tenía stack ni backend; la comunidad necesita cuentas, subidas, likes y listas persistentes sin servicios externos.
+- **Consecuencia:** `npm run dev` arranca ambos; `npm run build` + `npm start` sirve la app completa.
+
+## 2026-12-29 — D2: solo likes, sin estrellas
+- **Decisión:** un único sistema de "me gusta" (corazón) por usuario y canción; las listas son colecciones guardadas.
+- **Motivo:** el usuario aprobó empezar con solo likes y listas tipo "Techno", "Quiero hacerlas", "Para cover".
+- **Consecuencia:** no hay rating numérico; "Populares" ordena por likes.
+
+## 2026-12-29 — D3: Fukiai + Terminus vendorizados
+- **Decisión:** copiar los SVG de Fukiai usados a `public/fukiai/icons/` con `LICENSE` y `NOTICE`; copiar Terminus TTF regular/bold a `public/fonts/terminus/` con `COPYING`.
+- **Motivo:** evitar CDN y respetar licencias; Terminus es OFL 1.1 y Fukiai HPL 1.0.
+- **Consecuencia:** la HPL 1.0 no autoriza comercialización restringida de Fukiai; si el sitio se monetiza, pedir permiso o sustituir iconos. Fukiai no trae corazón: se añade uno propio coherente con el set.
+
+## 2026-12-29 — D4: parser `.sloopsong` FUN6 y vista previa
+- **Decisión:** validar siempre formato/objetos/CRC32/orden; extraer BPM, pistas, pasos, secciones y duración de proyectos FUN6. Si el proyecto es de formato anterior, rechazar con 422.
+- **Motivo:** `techno01.sloopsong` es FUN6 (3816 bytes, CRC válido); la verificación de CRC es la que hace SLOOP y evita archivos dañados.
+- **Consecuencia:** el navegador no reproduce `.sloopsong`; se admite audio de vista previa opcional. Las semillas usan una síntesis aproximada del patrón, etiquetada como vista previa web, y no se presenta como sonido fiel del FM-1.
+
+## 2026-12-29 — D5: datos demo explícitos
+- **Decisión:** precargar 12 canciones (incluida `techno01` real del usuario en la cuenta demo), 8 creadores ficticios, portadas y audios generados localmente, y las listas "Techno", "Quiero hacerlas", "Para cover".
+- **Motivo:** la biblioteca necesita contenido para evaluar diseño y flujos; no hay comunidad real todavía.
+- **Consecuencia:** README y `/help` aclaran que los datos demo son ficticios; `npm run db:reset` los regenera.
+
+## 2026-12-29 — D6: reproductor persistente global
+- **Decisión:** un solo `<audio>` en un contexto React por encima de las rutas; barra inferior en escritorio y mini-reproductor sobre pestañas en móvil.
+- **Motivo:** pedido explícito del usuario y patrón de la referencia móvil.
+- **Consecuencia:** la cola se forma al pulsar play; la canción no se reanuda tras recargar (fuera de alcance).
+
+## 2026-12-29 — D7: layout móvil adaptado
+- **Decisión:** cabecera compacta + destacado + filas horizontales + mini-reproductor fijo + 3 pestañas (Inicio, Buscar, Tu biblioteca), adaptando la referencia móvil a SloopHub.
+- **Motivo:** la imagen de móvil es de una app de video/audio; se conserva su estructura, no su contenido.
+- **Consecuencia:** `/library` en móvil usa la misma cabecera compacta y filtros plegables.
+
+## 2026-12-29 — D8: sin login social ni recuperación por email
+- **Decisión:** registro/login local con username y contraseña; sesiones en cookie.
+- **Motivo:** primera entrega sin infraestructura de email/OAuth.
+- **Consecuencia:** la cuenta demo se documenta; en producción habría que añadir recuperación y verificación.
+
+## 2026-12-29 — D9: licencia del proyecto sin definir
+- **Decisión:** no añadir LICENSE propia del proyecto en esta entrega; sí las licencias de terceros.
+- **Motivo:** el usuario no definió licencia para el código de SloopHub; no se asume una.
+- **Consecuencia:** queda pendiente que el usuario elija licencia si publica el repositorio.
