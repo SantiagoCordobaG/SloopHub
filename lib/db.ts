@@ -104,6 +104,10 @@ export async function createDb(options: DbOptions = {}): Promise<Db> {
     const sql = postgres(url, {
       prepare: false,
       max: 1,
+      // Supavisor en modo transacción (6543) no soporta pipelining: con el valor
+      // por defecto (100) las consultas concurrentes se cuelgan. Con 1 se envía
+      // una consulta cada vez; `max_pipeline: 0` rompe `sql.begin()` (bug conocido).
+      max_pipeline: 1,
       idle_timeout: 20,
       connect_timeout: 10,
       ssl: isLocalUrl(url) ? false : 'require',

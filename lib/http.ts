@@ -43,6 +43,16 @@ export function errorResponse(err: unknown): Response {
   if (err instanceof AuthError || err instanceof HttpError) {
     return jsonError(err.status, err.message, err.code);
   }
+  // Solo el código (p. ej. EMAXCONNSESSION) en logs del servidor; nunca el mensaje
+  // ni detalles que puedan incluir datos de entrada o credenciales.
+  const code =
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    typeof (err as { code?: unknown }).code === 'string'
+      ? (err as { code: string }).code.slice(0, 40)
+      : 'UNKNOWN';
+  console.error('[api] unexpected error', code);
   return jsonError(500, 'Error interno', 'INTERNAL_ERROR');
 }
 

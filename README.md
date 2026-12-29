@@ -126,9 +126,11 @@ listas personales ni botón de eliminar/editar canciones.
 
 Copia `.env.example` a `.env.local` y define lo que necesites (todas son opcionales en local):
 
-- `DATABASE_URL`: PostgreSQL/Supabase (**Session pooler**, puerto **5432**). Vacío → PGlite en `data/pglite`.
-  No uses el pooler de transacciones (`6543`) con `postgres.js`: hace pipelining de consultas y las
-  lecturas en paralelo (como las de `/library`) se quedan colgadas; verificado en local y en Vercel.
+- `DATABASE_URL`: PostgreSQL/Supabase (**Transaction pooler**, puerto **6543**). Vacío → PGlite en `data/pglite`.
+  `lib/db.ts` fija `max_pipeline: 1` en `postgres.js`: sin eso, el pipelining por defecto cuelga las
+  consultas concurrentes contra el transaction pooler (verificado en local y en Vercel). El Session
+  pooler (`5432`) no sirve para serverless: su `pool_size` de 15 conexiones de servidor se agota con
+  las instancias de Vercel (`EMAXCONNSESSION`).
 - `UPLOAD_DIR`: directorio local de subidas cuando no hay R2 (por defecto `data/uploads`).
 - `COOKIE_SECURE`: vacío = cookie `Secure` en producción (`NODE_ENV=production`); `false` para forzarla desactivada.
 - `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_PUBLIC_BASE_URL`:
@@ -143,10 +145,10 @@ Copia `.env.example` a `.env.local` y define lo que necesites (todas son opciona
    SQL Editor **o** ejecuta `npm run db:migrate` con `DATABASE_URL` apuntando al proyecto.
    Las migraciones son idempotentes; crean tablas, índices, políticas RLS de lectura y las
    tablas `user_credentials` y `sessions`.
-3. Copia `.env.example` a `.env.local` y pega la cadena del **Session pooler** (puerto **5432**)
-   en `DATABASE_URL`. La app usa `prepare: false`, pool de 1 conexión y SSL. El pooler de
-   transacciones (6543) no es compatible con el pipelining de `postgres.js` (cuelga consultas
-   concurrentes); por eso se usa el de sesión.
+3. Copia `.env.example` a `.env.local` y pega la cadena del **Transaction pooler** (puerto **6543**)
+   en `DATABASE_URL`. La app usa `prepare: false`, `max_pipeline: 1` (sin pipelining), pool de 1
+   conexión y SSL. Evita el Session pooler (`5432`): su límite de 15 conexiones de servidor se agota
+   con funciones serverless (`EMAXCONNSESSION`).
 4. Siembra los datos demo (opcional): `npm run db:seed`.
 
 RLS: `profiles`, `songs` y `likes` tienen SELECT público; `lists` solo `is_public = true`;
@@ -155,10 +157,10 @@ RLS: `profiles`, `songs` y `likes` tienen SELECT público; `lists` solo `is_publ
 server-side con la conexión de la app. Las consultas públicas filtran además
 `is_public = true` de forma explícita.
 
-La conexión real a Supabase se verificó contra el proyecto del usuario con el Session pooler
-(5432): migraciones, semilla (8/12/53/3/13), registro, subida y descarga; producción en Vercel
-sirve la biblioteca con esos datos. El SQL se sigue validando además con PGlite (PostgreSQL en
-WASM) y los tests.
+La conexión real a Supabase se verificó contra el proyecto del usuario con el Transaction pooler
+(6543) y `max_pipeline: 1`: migraciones, semilla (8/12/53/3/13), registro, subida y descarga;
+producción en Vercel sirve la biblioteca con esos datos. El SQL se sigue validando además con
+PGlite (PostgreSQL en WASM) y los tests.
 
 ## Cloudflare R2
 
@@ -171,9 +173,9 @@ inyectado y **verificado contra un bucket R2 real** (acceso público R2.dev): `P
 ## Vercel
 
 1. Importa el repositorio en Vercel (framework detectado: Next.js).
-2. Define `DATABASE_URL` (**Session pooler** de Supabase, puerto **5432**; `prepare: false` ya
-   está configurado en `lib/db.ts`), las cinco variables `R2_*` (obligatorias para que las
-   subidas no vayan al filesystem efímero de la función) y `NEXT_PUBLIC_SITE_URL`.
+2. Define `DATABASE_URL` (**Transaction pooler** de Supabase, puerto **6543**; `prepare: false` y
+   `max_pipeline: 1` ya están configurados en `lib/db.ts`), las cinco variables `R2_*` (obligatorias
+   para que las subidas no vayan al filesystem efímero de la función) y `NEXT_PUBLIC_SITE_URL`.
 3. Build: `npm run build`, salida estándar de Next.js. El build no necesita base
    de datos; las páginas que consultan BD son dinámicas.
 4. Aplica las migraciones antes del primer despliegue (`npm run db:migrate`).
@@ -223,8 +225,8 @@ data/                      PGlite y subidas locales en desarrollo (ignorado por 
   el repo). El push por SSH usa la clave local `~/.ssh/sloophub_ed25519`.
 - **Proyecto Vercel:** `sloop-hub` (plan Hobby, Node 26.x, Fluid activo, región `iad1`,
   timeout de función 300 s).
-- **Variables en Vercel Production (solo nombres):** `DATABASE_URL` (Session pooler de
-  Supabase, puerto **5432**), `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`,
+- **Variables en Vercel Production (solo nombres):** `DATABASE_URL` (Transaction pooler de
+  Supabase, puerto **6543**, con `max_pipeline: 1` en `lib/db.ts`), `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`,
   `R2_SECRET_ACCESS_KEY`, `R2_PUBLIC_BASE_URL` y
   `NEXT_PUBLIC_SITE_URL=https://sloop-hub.vercel.app`. No se define `COOKIE_SECURE=false` en
   producción: en HTTPS la cookie es `Secure` por defecto. Los cambios de variables requieren

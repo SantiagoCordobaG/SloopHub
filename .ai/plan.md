@@ -382,8 +382,8 @@ Permitir que una persona cree una cuenta, inicie sesión y suba por la web canci
   portada/audio con `Range`, GetObject y DeleteObject) y con 0 objetos al cierre. Datos de
   prueba limpiados en Supabase y R2.
 - **Configuración de producción:** Vercel `sloop-hub` (Hobby, Node 26.x, Fluid, región `iad1`,
-  timeout 300 s); variables en Production: `DATABASE_URL` (Session pooler Supabase, puerto
-  5432), `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
+  timeout 300 s); variables en Production: `DATABASE_URL` (Transaction pooler Supabase, puerto
+  6543, `max_pipeline: 1` en `lib/db.ts`), `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
   `R2_PUBLIC_BASE_URL`, `NEXT_PUBLIC_SITE_URL`; sin `COOKIE_SECURE=false`. Deploy automático al
   hacer push a `master` (integración Git; deploy key SSH con write access). Detalle en
   `.ai/decisions.md` (D15, D16) y `.ai/review.md` (rondas 12–17).
