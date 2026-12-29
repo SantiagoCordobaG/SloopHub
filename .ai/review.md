@@ -281,3 +281,11 @@
 - No verificado: despliegue real en Vercel con `sharp` nativo (fuera de alcance; `next build` local en verde y sharp ya es dependencia de Next 16 en ese runtime); no había portadas subidas previas que migrar (la única canción de producción tiene portada SVG generada).
 - Estado: **aprobado**. Criterios de aceptación de Fase 4 cumplidos (1–6).
 
+
+## Ronda 23 — Despliegue de Fase 4 (portadas subidas → WebP)
+- Fecha: 2026-12-29 16:40 -05. Commit `a4bba82` (`feat: convert uploaded covers to WebP (max 600x600, min 200x200)`) publicado en `origin/master` con push SSH (`sloophub_ed25519`); el resto de cambios del árbol de trabajo (otro agente: cuotas/Cloudflare, motor SLOOP WASM, GPL) quedó sin incluir.
+- Contenido del commit verificado en árbol aislado (`git archive` + `node_modules` enlazado): `npm test` 58/58, `npm run typecheck` 0, `npm run build` 0.
+- Vercel: deployment `dpl_4EDoNQEphh3JWJX8NBwcfiDsFYaR` (proyecto `sloop-hub`, production, commit `a4bba8237e691c805f1607c918a53a65b9e10b2e`) en estado **READY**, alias `sloop-hub.vercel.app`.
+- Verificado en producción: `/upload` 200 y chunk cliente `1bisv9hv-ucft.js` contiene «Se convierte automáticamente a WebP (máx. 600×600 px)»; `/help` 200 contiene «se convierte automáticamente a <strong>WebP</strong>» y «600×600 px</strong> como máximo»; `/api/songs/techno01-2/download` 200, 5376 bytes, sha256 `fd76…150f` (carga `lib/upload` → `sharp` en runtime Vercel sin error); `/library` 200; runtime logs del deployment sin errores.
+- No verificado: subida real con portada en producción (no se escribió en BD/R2 de producción para no dejar residuos ni interferir con el otro agente); la conversión está cubierta por los tests locales con la misma versión fijada de `sharp` (0.35.6) y el runtime de Vercel carga `sharp` correctamente.
+- Estado: **desplegado y verificado** (salvo subida real en prod, indicada arriba).
