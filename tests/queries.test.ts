@@ -1,5 +1,8 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { createPgliteDb, type Db } from '../lib/db';
 import { migrate } from '../lib/migrate';
 import { countRows } from '../lib/counts';
@@ -153,7 +156,7 @@ test('getSongBySlug: ficha techno01 con BPM, secciones, pistas, likes y creador'
   assert.equal(song.hasAudio, true);
   assert.equal(song.audioUrl, '/audio/techno01.mp3');
   assert.equal(song.coverUrl, '/covers/techno01.webp');
-  assert.equal(song.downloadUrl, '/seeds/techno01.sloopsong');
+  assert.equal(song.downloadUrl, '/api/songs/techno01/download');
   assert.deepEqual(song.creator, {
     username: 'santi_c',
     displayName: 'Santiago Cárdenas',
@@ -170,6 +173,27 @@ test('getSongBySlug: ficha techno01 con BPM, secciones, pistas, likes y creador'
   assert.equal(related[0]?.slug, 'rumble-machine');
 
   assert.equal(await getSongBySlug(db, 'no-existe'), null);
+});
+
+test('seed techno01: file_sha256 real, file_bytes 5376 y copia exacta del archivo del usuario', async () => {
+  const row = await db.one<{ file_sha256: string; file_bytes: number; file_crc: number }>(
+    `SELECT file_sha256, file_bytes, file_crc FROM public.songs WHERE slug = 'techno01'`,
+  );
+  assert.ok(row);
+  assert.equal(row.file_sha256, 'fd765720688b6a66086004ace5632c5de6a8f8e2acebac02f988c6561ae7150f');
+  assert.equal(Number(row.file_bytes), 5376);
+  assert.equal(Number(row.file_crc), 2476984695);
+
+  const publicSeed = fs.readFileSync(path.join(process.cwd(), 'public', 'seeds', 'techno01.sloopsong'));
+  const rootSeed = fs.readFileSync(path.join(process.cwd(), 'techno01.sloopsong'));
+  const digest = (buf: Buffer): string => crypto.createHash('sha256').update(buf).digest('hex');
+  assert.equal(digest(publicSeed), 'fd765720688b6a66086004ace5632c5de6a8f8e2acebac02f988c6561ae7150f');
+  assert.equal(publicSeed.equals(rootSeed), true);
+  assert.equal(publicSeed.length, 5376);
+
+  // El downloadUrl de cualquier canción apunta a la ruta API.
+  const detail = await getSongBySlug(db, 'techno01');
+  assert.equal(detail?.song.downloadUrl, '/api/songs/techno01/download');
 });
 
 test('listas públicas: solo 2 (la privada no sale) con collage y conteos', async () => {

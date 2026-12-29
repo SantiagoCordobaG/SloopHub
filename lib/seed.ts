@@ -129,8 +129,10 @@ export async function seedDatabase(
       if (!fs.existsSync(fileAbs)) {
         throw new Error(`Falta el asset de la canción ${song.slug}: ${fileAbs}`);
       }
-      const parsed = parseSloopSong(fs.readFileSync(fileAbs));
+      const fileBuf = fs.readFileSync(fileAbs);
+      const parsed = parseSloopSong(fileBuf);
       const project = parsed.project;
+      const fileSha256 = crypto.createHash('sha256').update(fileBuf).digest('hex');
       const id = songId(song.slug);
       songIds.set(song.slug, id);
 
@@ -138,11 +140,11 @@ export async function seedDatabase(
         `INSERT INTO public.songs (
            id, slug, title, creator_id, genre, description, tags, bpm, musical_key,
            duration_sec, firmware, format_version, sections, tracks, pattern_length,
-           file_url, file_bytes, file_crc, cover_url, audio_url, created_at
+           file_url, file_bytes, file_crc, file_sha256, cover_url, audio_url, created_at
          ) VALUES (
            $1, $2, $3, $4, $5, $6, $7::text[], $8, $9,
            $10, $11, $12, $13::jsonb, $14::jsonb, $15,
-           $16, $17, $18, $19, $20, $21
+           $16, $17, $18, $19, $20, $21, $22
          )`,
         [
           id,
@@ -161,8 +163,9 @@ export async function seedDatabase(
           JSON.stringify(project.tracks),
           project.patternLength,
           toPublicUrl(song.file),
-          fs.statSync(fileAbs).size,
+          fileBuf.length,
           project.crc32,
+          fileSha256,
           song.cover ? toPublicUrl(song.cover) : null,
           song.audio ? toPublicUrl(song.audio) : null,
           song.createdAt,

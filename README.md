@@ -1,12 +1,14 @@
 # SloopHub
 
 Biblioteca web para la comunidad del FM-1: canciones `.sloopsong`, listas públicas,
-perfiles de creadores y vistas previas en el navegador.
+perfiles de creadores, vistas previas en el navegador y subida de canciones con cuenta.
 
-> **Estado: fase 2 — interfaz pública migrada y en modo solo lectura.** La app corre
+> **Estado: fase 3 — cuentas propias, subida real y descarga verificada.** La app corre
 > sobre **Next.js 16 (App Router) + React 19 + TypeScript + Tailwind CSS v4** con
-> **PostgreSQL (Supabase)** y **PGlite** como base local. **No hay autenticación ni
-> escritura**: los me gusta, las listas personales y la subida llegarán con las cuentas.
+> **PostgreSQL (Supabase)** y **PGlite** como base local. Hay registro, login, logout y
+> sesiones propias; los usuarios autenticados suben `.sloopsong` desde `/upload` y la
+> descarga devuelve el archivo original byte a byte (comprobable por SHA-256). Los me
+> gusta interactivos y las listas personales quedan para la siguiente fase.
 
 ## Stack
 
@@ -14,7 +16,10 @@ perfiles de creadores y vistas previas en el navegador.
 - **TypeScript** estricto y **Tailwind CSS v4** (`@tailwindcss/postcss`, tokens en `app/globals.css`)
 - **PostgreSQL** (Supabase) con `postgres` (postgres.js)
 - **PGlite** (`@electric-sql/pglite`) como base local de desarrollo/pruebas y fallback sin `DATABASE_URL`
-- **Cloudflare R2-ready** (`lib/storage.ts`): URLs públicas por entorno; la subida se añadirá con las cuentas
+- **Autenticación propia** sobre PostgreSQL/PGlite: `scrypt` + salt, sesiones con token aleatorio
+  hasheado (SHA-256) y cookie `HttpOnly`/`SameSite=Lax`
+- **Almacenamiento** (`lib/storage.ts`): local en `UPLOAD_DIR` o `data/uploads` por defecto, o
+  **Cloudflare R2** con `@aws-sdk/client-s3` (carga diferida, solo servidor) si están las 5 variables `R2_*`
 - Tests con el runner de Node + `tsx`
 
 ## Arranque local (PGlite, sin servicios externos)
@@ -23,17 +28,19 @@ Requisitos: Node.js >= 20.9 y npm.
 
 ```bash
 npm install
-npm run db:reset   # crea data/pglite, aplica la migración y siembra los datos demo
+npm run db:reset   # recrea data/pglite, aplica todas las migraciones y siembra los datos demo
 npm run dev        # http://localhost:3000
 ```
 
-`npm run db:reset` solo funciona con PGlite local: borra `data/pglite` y vuelve a
-migrar y sembrar. Se niega a ejecutarse si `DATABASE_URL` está definida.
+`npm run db:reset` solo funciona con PGlite local: borra `data/pglite` y `data/uploads`,
+vuelve a migrar y a sembrar. Se niega a ejecutarse si `DATABASE_URL` está definida.
 
 Datos demo: 8 perfiles, 12 canciones, 53 likes, 3 listas (2 públicas; la lista
-privada "Quiero hacerlas" existe en BD pero nunca se expone en la web pública),
+privada "Quiero hacerlas" existe en BD pero no se expone en la web pública),
 13 canciones en listas. Assets en `public/audio`, `public/covers` y `public/seeds`
-(generados con `scripts/build_seed_assets.py`).
+(generados con `scripts/build_seed_assets.py`). `public/seeds/techno01.sloopsong` es copia
+exacta del `techno01.sloopsong` real (5376 bytes, SHA-256
+`fd765720688b6a66086004ace5632c5de6a8f8e2acebac02f988c6561ae7150f`).
 
 ### Scripts
 
@@ -42,13 +49,43 @@ privada "Quiero hacerlas" existe en BD pero nunca se expone en la web pública),
 | `npm run dev` | Servidor de desarrollo (`next dev -p 3000`) |
 | `npm run build` | Build de producción (no toca la BD; funciona sin variables de entorno) |
 | `npm start` | Servidor de producción (`next start`; usa `PORT` si se define) |
-| `npm test` | Tests (Node test runner + `tsx`, PGlite en memoria) |
+| `npm test` | Tests (Node test runner + `tsx`, PGlite en memoria): parser, consultas/seed, storage, auth y subida/descarga |
 | `npm run typecheck` | `tsc --noEmit` |
-| `npm run db:migrate` | Aplica `supabase/migrations/0001_init.sql` a la BD configurada |
+| `npm run db:migrate` | Aplica `supabase/migrations/*.sql` en orden a la BD configurada |
 | `npm run db:seed` | Trunca y siembra los datos demo en la BD configurada |
-| `npm run db:reset` | Solo PGlite local: recrea `data/pglite`, migra y siembra |
+| `npm run db:reset` | Solo PGlite local: recrea `data/pglite`, borra `data/uploads`, migra y siembra |
 
-## Interfaz (solo lectura)
+## Cuentas y subida
+
+- **Registro:** `POST /api/auth/register` con `{ username, displayName, password }`. Usuario
+  de 3–24 caracteres (`a-z`, `0-9`, `_`), nombre visible de 1–40, contraseña de 8–200
+  caracteres. Responde 201, cookie de sesión y `{ user }`; 409 si el usuario ya existe.
+- **Login:** `POST /api/auth/login` con `{ username, password }`; 200 + cookie o 401 genérico.
+- **Sesión:** `GET /api/auth/me` → `{ user }` o `{ user: null }`; `POST /api/auth/logout` → 204
+  y cookie borrada. Cookie `sloophub_session` `HttpOnly`, `SameSite=Lax`, `Path=/`, 30 días.
+- **Subida:** `POST /api/songs` (multipart `FormData`, requiere sesión) con `file` (`.sloopsong`),
+  `title`, `genre`, `description`, `tags` (separadas por comas) y `cover`/`audio` opcionales.
+  - `.sloopsong`: obligatorio, ≤ 6 MB, FUN6 (SLOOP 2.6+), validado con `parseSloopSong`
+    (estructura, base64, `len`, CRC32, `order`). Se guarda el archivo original con nombre UUID.
+  - Título 2–80, género de la lista, descripción ≤ 500, hasta 6 etiquetas de ≤ 24 caracteres.
+  - Portada opcional JPEG/PNG/WebP ≤ 3 MB (SVG rechazado); si falta se genera una portada SVG
+    determinista con la paleta del género.
+  - Audio de vista previa opcional MP3/OGG/WAV/M4A ≤ 15 MB; si falta, la canción se publica sin
+    vista previa (el navegador no reproduce `.sloopsong`).
+  - Los objetos se guardan en local (`data/uploads` o `UPLOAD_DIR`) o en R2 si está configurado.
+  - Respuesta 201 `{ song: { id, slug, title, url } }`; errores `{ error, code }`.
+- **Descarga:** `GET /api/songs/[slug]/download` devuelve el archivo original con
+  `Content-Disposition: attachment; filename="<slug>.sloopsong"`, `Content-Type:
+  application/octet-stream`, `Content-Length`, `ETag`/`X-Content-SHA256` si existe. Para subidas
+  lee `songs/<id>.sloopsong` del almacenamiento; para semillas `/seeds/*.sloopsong` lee `public/`
+  y, si no está en el filesystem de la función, redirige (302) a la URL estática.
+- **Media:** `GET /api/media/[...key]` sirve portadas y audios subidos con `Content-Type`
+  correcto, caché inmutable y `Range` (206/416) para audio.
+- **Límites conocidos:** Vercel limita el cuerpo de una función a ~4,5 MB; el formulario sirve
+  para `.sloopsong` pequeños (techno01 = 5,3 KB) y audios moderados. La subida firmada directa
+  a R2 para cuerpos mayores queda pendiente.
+
+## Interfaz
 
 Todas las páginas que consultan BD son dinámicas (`force-dynamic`), así que
 `npm run build` funciona sin `DATABASE_URL` ni base de datos.
@@ -57,19 +94,24 @@ Todas las páginas que consultan BD son dinámicas (`force-dynamic`), así que
 | --- | --- |
 | `/` | Inicio: destacado (primera tendencia con audio), Tendencias, Recién subidas, Géneros y Creadores |
 | `/library` | Biblioteca: búsqueda, filtros (género, BPM mín/máx, firmware, con vista previa), orden popular/reciente, grid/lista, sidebar escritorio y bottom sheet en móvil; estado sincronizado con la URL |
-| `/song/[slug]` | Ficha: portada, creador y likes totales bajo la portada, reproductor, secciones, pistas con rejilla de pasos, INFO, descarga `.sloopsong`, contador de likes estático, listas públicas donde aparece y relacionadas |
+| `/song/[slug]` | Ficha: portada, creador y likes totales bajo la portada, reproductor, secciones, pistas con rejilla de pasos, INFO, descarga `.sloopsong`, contador de likes estático, nota de subida disponible, listas públicas donde aparece y relacionadas |
 | `/explore` | Explorar: tendencias, recién subidas, géneros y creadores |
-| `/library/lists` | Tu biblioteca: listas públicas de la comunidad y aviso de que las personales llegarán con las cuentas |
+| `/library/lists` | Listas públicas de la comunidad (las listas personales llegarán en la siguiente fase) |
 | `/library/lists/[id]` | Detalle de lista pública; una lista privada o inexistente responde 404 |
 | `/u/[username]` | Perfil público: avatar, bio, likes recibidos, canciones y listas públicas |
-| `/upload` | Página «Próximamente» con los requisitos que se validarán; sin formulario |
-| `/help` | Ayuda: qué se puede hacer, qué llegará con las cuentas, formato `.sloopsong`, créditos |
+| `/upload` | Subida real: con sesión muestra el formulario (`.sloopsong`, título, género, descripción, etiquetas, portada y audio opcionales); sin sesión muestra la puerta de acceso con «Entrar» y «Crear cuenta» |
+| `/help` | Ayuda: cuentas, subida y límites, formato `.sloopsong`, reproductor, pendientes y créditos |
+| `/api/auth/register` · `/api/auth/login` · `/api/auth/logout` · `/api/auth/me` | Registro, login, logout y sesión actual |
+| `/api/songs` (`POST`) | Subida de canciones autenticada (multipart) |
+| `/api/songs/[slug]/download` | Descarga del `.sloopsong` original con cabeceras de adjunto |
+| `/api/media/[...key]` | Portadas y audios subidos (local o R2) |
 | `not-found` / `error` | 404 amable y error con botón Reintentar |
 
-**Desactivado a propósito (sin controles falsos):** no hay botones `Entrar`,
-`Crear cuenta`, like interactivo, `Añadir a lista`, `Nueva lista`, eliminar ni
-subida. La cabecera muestra un chip `SOLO LECTURA`. No existen rutas `/api/auth/*`.
-El único estado en `localStorage` es el volumen/silencio del reproductor.
+**Cabecera:** logo, nav `LIBRARY / EXPLORE / UPLOAD / HELP` y zona de cuenta: «ENTRAR»
+(abre el modal de acceso) o, con sesión, enlace `@usuario` al perfil y botón «SALIR».
+En móvil (≤ 720 px) se muestra un enlace compacto con avatar al perfil y «SALIR».
+El modal de acceso tiene pestañas «Entrar»/«Crear cuenta», foco atrapado, Escape y errores
+visibles.
 
 **Reproductor persistente:** un único `<audio>` global en `PlayerProvider`
 (`context/PlayerContext.tsx`). La cola sobrevive a la navegación con `next/link`;
@@ -77,74 +119,122 @@ barra inferior de 76 px en escritorio, mini-reproductor de 66 px sobre las pesta
 en móvil; play/pausa, anterior/siguiente, seek, volumen/silencio y atajo Espacio
 (ignorando inputs, botones y diálogos). Enlaces por `/song/[slug]`.
 
+**Pendiente en la interfaz:** los me gusta siguen siendo contadores estáticos y no hay
+listas personales ni botón de eliminar/editar canciones.
+
+## Variables de entorno
+
+Copia `.env.example` a `.env.local` y define lo que necesites (todas son opcionales en local):
+
+- `DATABASE_URL`: PostgreSQL/Supabase (**Session pooler**, puerto **5432**). Vacío → PGlite en `data/pglite`.
+  No uses el pooler de transacciones (`6543`) con `postgres.js`: hace pipelining de consultas y las
+  lecturas en paralelo (como las de `/library`) se quedan colgadas; verificado en local y en Vercel.
+- `UPLOAD_DIR`: directorio local de subidas cuando no hay R2 (por defecto `data/uploads`).
+- `COOKIE_SECURE`: vacío = cookie `Secure` en producción (`NODE_ENV=production`); `false` para forzarla desactivada.
+- `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_PUBLIC_BASE_URL`:
+  si están las cinco, `lib/storage.ts` escribe y lee en Cloudflare R2 con `@aws-sdk/client-s3`;
+  si faltan, usa almacenamiento local.
+- `NEXT_PUBLIC_SITE_URL`: URL pública del sitio.
+
 ## Supabase (PostgreSQL)
 
 1. Crea un proyecto en Supabase.
-2. Aplica el esquema: pega `supabase/migrations/0001_init.sql` en el SQL Editor
-   **o** ejecuta `npm run db:migrate` con `DATABASE_URL` apuntando al proyecto.
-   La migración es idempotente, crea tablas, índices, políticas RLS de solo
-   lectura y no usa roles ni `CREATE DATABASE`.
-3. Copia `.env.example` a `.env.local` y pega la cadena del **pooler de
-   transacciones** (puerto 6543) en `DATABASE_URL`. La app usa `prepare: false`,
-   pool de 1 conexión y SSL. (Next.js carga `.env.local` automáticamente; los
-   scripts `tsx` también lo leen.)
-4. Siembra los datos demo (opcional en producción): `npm run db:seed`.
+2. Aplica las migraciones en orden (`0001_init.sql`, `0002_auth_upload.sql`): pégalas en el
+   SQL Editor **o** ejecuta `npm run db:migrate` con `DATABASE_URL` apuntando al proyecto.
+   Las migraciones son idempotentes; crean tablas, índices, políticas RLS de lectura y las
+   tablas `user_credentials` y `sessions`.
+3. Copia `.env.example` a `.env.local` y pega la cadena del **Session pooler** (puerto **5432**)
+   en `DATABASE_URL`. La app usa `prepare: false`, pool de 1 conexión y SSL. El pooler de
+   transacciones (6543) no es compatible con el pipelining de `postgres.js` (cuelga consultas
+   concurrentes); por eso se usa el de sesión.
+4. Siembra los datos demo (opcional): `npm run db:seed`.
 
-RLS: `profiles`, `songs` y `likes` tienen SELECT público; `lists` solo
-`is_public = true`; `list_songs` solo si su lista es pública. No hay políticas de
-escritura: llegarán con Supabase Auth. Las consultas públicas filtran además
+RLS: `profiles`, `songs` y `likes` tienen SELECT público; `lists` solo `is_public = true`;
+`list_songs` solo si su lista es pública. `user_credentials` y `sessions` tienen RLS activo
+**sin políticas**: las escrituras y lecturas de credenciales/sesiones pasan solo por rutas
+server-side con la conexión de la app. Las consultas públicas filtran además
 `is_public = true` de forma explícita.
 
-La conexión real a Supabase **no se ha podido verificar** en este entorno al no
-haber credenciales; el SQL se valida con PGlite (PostgreSQL en WASM) y con los tests.
+La conexión real a Supabase se verificó contra el proyecto del usuario con el Session pooler
+(5432): migraciones, semilla (8/12/53/3/13), registro, subida y descarga; producción en Vercel
+sirve la biblioteca con esos datos. El SQL se sigue validando además con PGlite (PostgreSQL en
+WASM) y los tests.
+
+## Cloudflare R2
+
+Con las cinco variables `R2_*` definidas, `lib/storage.ts` usa `@aws-sdk/client-s3` para
+`put/get/delete` de `.sloopsong`, portadas y audios, y las URLs públicas usan
+`R2_PUBLIC_BASE_URL`. Sin ellas se guarda en `UPLOAD_DIR`/`data/uploads` y se sirve por
+`/api/media/<key>` y `/api/songs/[slug]/download`. El adaptador R2 está probado con un cliente
+inyectado y **verificado contra un bucket R2 real** (acceso público R2.dev): `PutObject`, lectura pública de portada/audio (con `Range`), descarga vía `GetObject` desde la app y `DeleteObject`. Requiere las cinco variables `R2_*` en `.env.local` (o en Vercel) para activarse.
 
 ## Vercel
 
 1. Importa el repositorio en Vercel (framework detectado: Next.js).
-2. Define `DATABASE_URL` (pooler de Supabase de transacciones; `prepare: false` ya
-   está configurado en `lib/db.ts`) y, si aplica, `NEXT_PUBLIC_SITE_URL`.
+2. Define `DATABASE_URL` (**Session pooler** de Supabase, puerto **5432**; `prepare: false` ya
+   está configurado en `lib/db.ts`), las cinco variables `R2_*` (obligatorias para que las
+   subidas no vayan al filesystem efímero de la función) y `NEXT_PUBLIC_SITE_URL`.
 3. Build: `npm run build`, salida estándar de Next.js. El build no necesita base
    de datos; las páginas que consultan BD son dinámicas.
-4. Aplica la migración antes del primer despliegue (`supabase/migrations/0001_init.sql`
-   o `npm run db:migrate`).
+4. Aplica las migraciones antes del primer despliegue (`npm run db:migrate`).
+5. En producción la cookie de sesión es `Secure` por defecto; define `COOKIE_SECURE=false`
+   solo si pruebas sin HTTPS.
 
-`R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` y
-`R2_PUBLIC_BASE_URL` son opcionales y de servidor: sin ellas, `lib/storage.ts`
-devuelve URLs locales root-relative (`/audio/...`, `/covers/...`, `/seeds/...`).
-En esta fase no se escribe en R2 ni se instala su SDK; la integración real queda
-pendiente de credenciales.
+## Seguridad
+
+- Contraseñas con **scrypt** + salt y comparación en tiempo constante (`timingSafeEqual`).
+- Sesiones con token aleatorio (32 bytes base64url) guardado **hasheado** (SHA-256) en
+  `public.sessions`; TTL de 30 días y limpieza de expiradas. `password_hash` y tokens nunca
+  salen de las APIs.
+- Cookies `HttpOnly`, `SameSite=Lax`, `Path=/` y `Secure` en producción; comprobación de
+  `Origin` en mutaciones cuando el navegador la envía.
+- **Rate limit en memoria** por instancia en login/registro/subida (no distribuido; suficiente
+  para una instancia, pendiente de un almacén compartido si se escala).
+- Tablas sensibles (`user_credentials`, `sessions`) con RLS activo y **sin políticas**;
+  el resto mantiene solo políticas de lectura pública. No hay RLS de escritura con roles
+  `anon`/`authenticated` porque las mutaciones pasan por rutas server-side.
+- Validación estricta de archivos (tamaño, extensión, MIME y magic bytes; SVG no se acepta como
+  portada subida) y nombres de almacenamiento derivados de UUID, nunca del nombre original.
+- SQL siempre parametrizado; respuestas de error `{ error, code }` en español; nunca se
+  devuelve `password_hash`, tokens ni rutas internas.
+- Cabeceras básicas (`nosniff`, `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy`).
 
 ## Estructura
 
 ```
-app/                       rutas App Router y páginas (Server Components)
-components/                UI (SongCard, PlayerBar, LibraryBrowser, Modal, ui…)
-context/                   PlayerProvider y ToastProvider (cliente)
-lib/                       db, queries, seed, migrate, counts, storage, sloopsong, types, format
-scripts/db.ts              migrate / seed / reset
-supabase/migrations/       SQL de esquema, índices y RLS de lectura
-tests/                     parser, consultas + seed + migración, storage
+app/                       rutas App Router, páginas y route handlers (/api/auth, /api/songs, /api/media)
+components/                UI (SongCard, PlayerBar, LibraryBrowser, Modal, AuthModal, UploadForm, Header, ui…)
+context/                   PlayerProvider, ToastProvider y AuthProvider (cliente)
+lib/                       db, queries, seed, migrate, counts, storage, sloopsong, auth, upload, http, rate-limit, types, format
+scripts/db.ts              migrate / seed / reset (reset borra data/pglite y data/uploads)
+supabase/migrations/       0001_init.sql (esquema, índices y RLS de lectura) y 0002_auth_upload.sql (credenciales, sesiones, file_sha256)
+tests/                     parser, consultas + seed + migración, storage, auth, subida/descarga
 public/                    assets demo (seeds, covers, audio, fuentes, iconos)
 scripts/build_seed_assets.py  generador reproducible de assets demo
-.ai/                       plan, decisiones, diseño, revisión y capturas de auditoría
+data/                      PGlite y subidas locales en desarrollo (ignorado por git)
+.ai/                       plan, decisiones, revisión y capturas de auditoría
 ```
 
 ## Pendiente (fases siguientes)
 
-- Autenticación con Supabase Auth, RLS de escritura, likes interactivos, listas
-  personales y "Tu biblioteca" personal.
-- Subida de canciones `.sloopsong` y almacenamiento en Cloudflare R2 (con SDK
-  server-only y URLs firmadas).
+- Me gusta interactivos y listas personales; «Tu biblioteca» personal; editar/eliminar canciones.
+- Supabase Auth y RLS de escritura con roles `anon`/`authenticated` (hoy la auth es propia y las
+  mutaciones pasan por rutas server-side).
+- Recuperación de contraseña por email y verificación de email.
+- Subida firmada directa a R2 para cuerpos > 4,5 MB en Vercel.
+- CSP estricta con nonce para los scripts de hidratación de Next.
 - Verificación contra Supabase y R2 reales con credenciales del usuario.
+- Paginación de `/library` (hoy hasta 24 canciones; la consulta soporta `limit/offset` hasta 60).
 
-## Notas y límites de esta fase
+## Notas y límites
 
-- **Sin paginación:** `/library` muestra hasta 24 canciones (las semillas son 12). Cuando la comunidad crezca habrá que añadir «Cargar más» o paginación; la consulta ya soporta `limit/offset` hasta 60.
-- **Sin CSP estricta:** Next.js inyecta scripts de hidratación; se sirven cabeceras básicas (`nosniff`, `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy`). Una CSP con nonce queda para la fase de auth/producción.
+- **`db:reset` es destructivo:** borra `data/pglite` y `data/uploads` (subidas locales) antes de
+  recrear y sembrar.
 - El formato `.sloopsong` (SLOOP/FUN6) pertenece a SLOOP (GPL-3.0); el parser de
   `lib/sloopsong.ts` es una implementación propia basada en la descripción pública
   del formato, sin código GPL. Ver `THIRD_PARTY.md`.
 - Las vistas previas de audio son una síntesis aproximada del patrón, no el motor
   FM-1.
+- Los perfiles demo son ficticios y no tienen contraseña; las cuentas nuevas se crean desde la web.
 - La entrega Vite/Express anterior queda conservada en la etiqueta `v0.1-vite`
   (commit `6f53493`), accesible desde el historial de git.

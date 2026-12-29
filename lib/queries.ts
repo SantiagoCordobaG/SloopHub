@@ -275,7 +275,7 @@ export async function getSongBySlug(
     tracks: asJsonArray<SloopTrack>(row.tracks),
     patternLength: Number(row.pattern_length),
     formatVersion: Number(row.format_version),
-    downloadUrl: row.file_url,
+    downloadUrl: `/api/songs/${row.slug}/download`,
     creatorTotalLikes: Number(creatorStats?.total_likes) || 0,
     creatorSongCount: Number(creatorStats?.song_count) || 0,
     publicLists: publicLists.map((l) => ({ id: l.id, name: l.name })),

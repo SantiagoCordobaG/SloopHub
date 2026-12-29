@@ -251,3 +251,113 @@ Migrar SloopHub a **Next.js 16 (App Router) + React 19 + TypeScript + Tailwind C
 - **Alcance grande para una entrega:** se divide en bloques (backend → frontend → pulido) con criterios ejecutables y auditoría en cada bloque.
 - **Sesiones en desarrollo sin HTTPS:** `Secure=false` por defecto; en producción exigir HTTPS + `COOKIE_SECURE=true`.
 - **Derechos de las canciones:** la comunidad puede subir material de terceros; fuera de alcance la moderación. Mitigación: dejar claro en `/help` que se sube con permiso y añadir reporte en una entrega futura (no incluido).
+
+---
+
+# Fase 3 — Cuentas, subida web real y descargas verificadas
+
+> Iniciada el 2026-12-29 a petición del usuario: «incorporar canciones reales y comprobar sus descargas; quiero subir nuestra canción `techno01.sloopsong`». El usuario eligió el alcance **formulario web con cuentas**.
+
+## Objetivo
+
+Permitir que una persona cree una cuenta, inicie sesión y suba por la web canciones `.sloopsong` reales (empezando por `techno01.sloopsong`), conservando el archivo original byte a byte y sirviendo su descarga con cabeceras correctas y comprobable por SHA-256.
+
+## Alcance
+
+- Autenticación propia sobre PostgreSQL/PGlite: registro, login, logout, sesión (`GET /api/auth/me`), cookie `HttpOnly`/`SameSite=Lax`, contraseñas con `scrypt`, sesiones con token hasheado en BD, rate limit básico en login/registro.
+- Formulario real en `/upload` (solo con sesión): archivo `.sloopsong` obligatorio + título, género, descripción, etiquetas; portada opcional (JPEG/PNG/WebP ≤ 3 MB) y audio de vista previa opcional (MP3/OGG/WAV/M4A ≤ 15 MB). Si no hay portada se genera una SVG determinista. Si no hay audio, la canción se publica sin vista previa.
+- Validación estricta del `.sloopsong` reutilizando `lib/sloopsong.ts` (formato, objetos, base64, `len`, CRC32, `order`, FUN6). Rechazo con `{ error, code }` y HTTP correcto.
+- Almacenamiento por adaptador: local en `data/uploads/` (por defecto, desarrollo/pruebas) o Cloudflare R2 si están las 5 variables (`@aws-sdk/client-s3`, solo servidor, carga diferida). Los objetos nuevos se sirven por rutas propias (`/api/songs/<slug>/download`, `/api/media/<key>`) con `Content-Disposition: attachment`, `Content-Type`, `Content-Length`, SHA-256 y soporte de `Range` para audio.
+- `public/seeds/techno01.sloopsong` pasa a ser **copia exacta** del `techno01.sloopsong` real del usuario (5376 bytes, sha256 `fd765720688b6a66086004ace5632c5de6a8f8e2acebac02f988c6561ae7150f`); la semilla guarda `file_bytes` y `file_sha256` reales. La descarga de `techno01` debe devolver esos bytes exactos.
+- Cabecera con «Entrar» / «@usuario» + «Salir», modal de acceso/registro accesible; `/upload` con puerta de acceso para anónimos.
+- Actualizar `/help`, `README.md`, `THIRD_PARTY.md`, `.env.example` y `.ai/*` para reflejar el nuevo estado.
+
+## Fuera de alcance (fase 3)
+
+- Likes interactivos, listas personales, eliminar/editar canciones, edición de perfil, ajustes de cuenta.
+- Recuperación de contraseña por email, verificación de email, OAuth, Supabase Auth, moderación, reportes.
+- Subida directa firmada a R2 para cuerpos > 4,5 MB (límite de Vercel serverless); se documenta como pendiente.
+- Paginación de `/library`, CSP estricta, notificaciones.
+
+## Requisitos
+
+### F3-R1 — Migración y sesiones
+- `supabase/migrations/0002_auth_upload.sql` idempotente: `public.user_credentials` (`user_id` PK FK `profiles`, `password_hash`) y `public.sessions` (`token_hash` PK, `user_id` FK, `expires_at`, `created_at`) con RLS activo y **sin políticas**; `ALTER TABLE public.songs ADD COLUMN IF NOT EXISTS file_sha256 text`.
+- `lib/migrate.ts` aplica todos los `supabase/migrations/*.sql` en orden alfabético (idempotente; sigue funcionando con PGlite y con `DATABASE_URL`).
+- Nunca se selecciona ni devuelve `password_hash` en APIs públicas; las credenciales viven fuera de `profiles`.
+
+### F3-R2 — Autenticación
+- `lib/auth.ts`: `hashPassword`, `verifyPassword` (`scrypt` + salt, `timingSafeEqual`), `registerUser`, `loginUser`, `createSession`, `findSessionUser`, `destroySession`, validaciones de username `^[a-z0-9_]{3,24}$`, displayName 1–40, password 8–200. Sesiones: token aleatorio 32 bytes base64url; se guarda solo sha256; TTL 30 días; limpieza de expiradas.
+- Rutas: `POST /api/auth/register` (201 + cookie; 409 username existente; 422 validación), `POST /api/auth/login` (200 + cookie; 401 genérico si falla; 429 rate limit), `POST /api/auth/logout` (204 y cookie borrada), `GET /api/auth/me` (200 `{ user }` o `{ user: null }`).
+- Cookie `sloophub_session`: `HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age` 30 días, `Secure` si `COOKIE_SECURE=true` o (`NODE_ENV=production` y `COOKIE_SECURE!=='false'`). Comprobación de `Origin` en mutaciones cuando el navegador lo envía. Rate limit en memoria para login/registro.
+- Formato de error JSON `{ error, code }`, mensajes en español, sin filtrar si el usuario existe en login.
+
+### F3-R3 — Almacenamiento y descarga
+- `lib/storage.ts`: configuración R2 existente + adaptador `ObjectStorage` con `put/get/delete`; local en `UPLOAD_DIR` o `data/uploads` por defecto, con claves `songs/<uuid>.sloopsong`, `covers/<uuid>.<ext>`, `audio/<uuid>.<ext>` y validación estricta de clave (sin path traversal); R2 con `@aws-sdk/client-s3` (cliente inyectable para tests) cuando esté configurado. Corregir `publicUrl`: las rutas root-relative (`/covers/...`) se devuelven tal cual; las claves relativas usan el adaptador (`/api/media/<key>` en local, base pública R2 si está configurado).
+- `GET /api/songs/[slug]/download`: busca la canción por slug; para subidas lee `songs/<id>.sloopsong` del adaptador; para semillas root-relative `/seeds/*.sloopsong` lee `public/` con validación; responde `Content-Type: application/octet-stream`, `Content-Disposition: attachment; filename="<slug>.sloopsong"`, `Content-Length`, `ETag`/`X-Content-SHA256` si existe y los bytes exactos (200/404 JSON).
+- `GET /api/media/[...key]`: sirve portadas/audio subidos con `Content-Type` correcto, cache inmutable, `Accept-Ranges: bytes` y `Range` (206/416) para audio.
+- `lib/queries.ts`: `downloadUrl` de toda canción = `/api/songs/<slug>/download`.
+
+### F3-R4 — Subida
+- `POST /api/songs` (multipart `FormData`, `runtime = 'nodejs'`): exige sesión (401 JSON si no); límite de cuerpo y por archivo; campos `file` (`.sloopsong`, ≤ 6 MB, extensión obligatoria), `title` (2–80), `genre` (uno de `GENRES`), `description` (≤ 500), `tags` (hasta 6, cada una ≤ 24, sin control), `cover` opcional (JPEG/PNG/WebP ≤ 3 MB, magic bytes + extensión coherente; SVG rechazado), `audio` opcional (MP3/OGG/WAV/M4A ≤ 15 MB, magic bytes + extensión/MIME coherentes).
+- Parseo con `parseSloopSong`; errores de `SloopError` → su status y code (CRC alterado → 422 `CRC_MISMATCH`, FUN5 → 422 `UNSUPPORTED_PROJECT`, etc.). `creator_id` sale de la sesión, nunca del cliente.
+- Slug único derivado del título (`slugify` + sufijo `-2`, `-3`… si colisiona). `id = crypto.randomUUID()`; claves de almacenamiento derivadas del id, nunca del nombre original.
+- Portada ausente → SVG determinista generado (paleta por género, XML escapado) guardado como `covers/<id>.svg`. Audio ausente → `audio_url = NULL`.
+- Inserta la canción con BPM, tonalidad, duración, firmware, versión, secciones, pistas, `pattern_length`, `file_bytes`, `file_crc` (CRC del proyecto), `file_sha256` (sha256 del archivo original), `file_url = /api/songs/<slug>/download`, `cover_url`, `audio_url`; transacción + limpieza de objetos si falla. Respuesta 201 `{ song: { slug, ... } }`.
+
+### F3-R5 — Interfaz
+- `context/AuthContext.tsx` + `components/AuthModal.tsx`: carga inicial de `/api/auth/me`, `openAuth('login'|'register')`, login/registro/logout con toasts; modal accesible con pestañas, errores visibles, `autocomplete`, foco atrapado (reutiliza `Modal`).
+- `components/Header.tsx`: sustituir el chip «Solo lectura» por «Entrar» (abre modal) o `@username` (enlace al perfil) + «Salir». En móvil sin overflow a 360 px.
+- `app/upload/page.tsx`: anónimo → puerta con «Entrar» y «Crear cuenta»; con sesión → formulario real (dropzone/input de archivo, título, género, descripción, etiquetas, portada, audio) con requisitos visibles, estado de envío, errores del servidor y redirección a `/song/<slug>` al terminar. Sin controles muertos.
+- Ficha `/song/[slug]`: actualizar la nota de solo lectura (la subida ya existe; likes/listas personales siguen pendientes).
+- `/help` y `README.md`: explicar registro/login, subida, límites, almacenamiento local/R2, descarga y lo que sigue pendiente.
+
+### F3-R6 — Pruebas
+- `tests/auth.test.ts`: registro válido, username duplicado, validaciones, hash no es la contraseña, login correcto/incorrecto, sesión válida/expirada/revocada, limpieza.
+- `tests/upload.test.ts`: subida de `techno01.sloopsong` real a PGlite memoria + directorio temporal; campos extraídos (BPM 132, 4 secciones, 4 pistas, CRC, `file_bytes` 5376, `file_sha256`); descarga devuelve bytes idénticos (sha256); CRC alterado → 422 y sin fila ni archivos; FUN5/no-JSON; validaciones de título/género/tags; slug duplicado; portada inválida y válida; audio válido; limpieza ante fallo; control de sesión.
+- `tests/storage.test.ts`: adaptador local put/get/delete/clave inválida; `publicUrl` root-relative vs clave; R2 con cliente inyectado (put/get/delete llaman a las órdenes correctas).
+- `tests/queries.test.ts`: actualizar `downloadUrl` a `/api/songs/techno01/download`; comprobar que el seed de `techno01` guarda `file_sha256` real y `file_bytes` 5376; `public/seeds/techno01.sloopsong` es byte a byte el archivo real del usuario.
+- `npm test`, `npm run typecheck`, `npm run build` (sin env) en verde.
+
+## Criterios de aceptación (fase 3)
+
+1. `npm run db:reset` (sin `DATABASE_URL`) → exit 0; conteos 8 perfiles, 12 canciones, 53 likes, 3 listas (2 públicas), 13 en listas; `public/seeds/techno01.sloopsong` sha256 `fd765720688b6a66086004ace5632c5de6a8f8e2acebac02f988c6561ae7150f`.
+2. `npm test` → todas las pruebas pasan (incluye auth, subida, descarga sha256, CRC alterado, storage); exit 0.
+3. `npm run typecheck` → exit 0.
+4. `npm run build` sin variables de entorno → exit 0.
+5. Con `next start -p 3021` y PGlite local recién sembrado:
+   - `curl -s -i -X POST http://localhost:3021/api/auth/register` con JSON válido → 201, `Set-Cookie: sloophub_session=...; HttpOnly; SameSite=Lax; Path=/`; `/api/auth/me` con cookie → usuario; sin cookie → `{"user":null}`.
+   - `POST /api/auth/login` con contraseña incorrecta → 401; correcta → 200 y cookie nueva; `POST /api/auth/logout` → 204 y cookie vacía; `/api/auth/me` con la cookie antigua → `{"user":null}`.
+   - `POST /api/songs` sin cookie → 401. Con cookie + `-F file=@techno01.sloopsong -F title=... -F genre=Techno` → 201 con `slug`; ficha `/song/<slug>` → 200; `curl -s -D - http://localhost:3021/api/songs/<slug>/download` → 200, `Content-Disposition: attachment; filename="<slug>.sloopsong"`, `Content-Type: application/octet-stream`; `sha256sum` del cuerpo = `fd765720688b6a66086004ace5632c5de6a8f8e2acebac02f988c6561ae7150f`.
+   - Copia con CRC alterado → 422 `{"code":"CRC_MISMATCH"}` y el listado no gana canciones.
+   - `curl -s http://localhost:3021/api/songs/techno01/download | sha256sum` → mismo sha256 real; cabecera `attachment`.
+6. Navegador real (Playwright, 1440×900 y 390×844):
+   - Anónimo: cabecera muestra «Entrar»; `/upload` muestra puerta de acceso sin formulario.
+   - Registro desde el modal → sesión iniciada (cabecera `@usuario` + «Salir»), sin errores de consola.
+   - `/upload` muestra formulario; subir `techno01.sloopsong` con título/género → redirige a `/song/<slug>`; la ficha muestra portada generada, BPM 132, 4 secciones, 4 pistas, creador = usuario logueado, botón de descarga; descarga real desde el botón → sha256 `fd76…150f`.
+   - Descargar `techno01` de la semilla desde la ficha → sha256 `fd76…150f`.
+   - «Salir» cierra sesión; `/upload` vuelve a la puerta; sin overflow horizontal a 360–1920; sin errores JS.
+7. `git status` sin `data/`, `.next/`, secretos ni archivos basura; cambios limitados al alcance.
+
+## Riesgos y mitigaciones (fase 3)
+
+- **Supabase Auth no verificable sin credenciales:** se usa auth propia sobre PostgreSQL (funciona igual con PGlite y con `DATABASE_URL` de Supabase). Las tablas de credenciales/sesiones tienen RLS sin políticas; las escrituras pasan solo por rutas server-side. Se documenta que migrar a Supabase Auth queda como opción futura.
+- **R2 real sin credenciales:** adaptador R2 con `@aws-sdk/client-s3` probado con cliente inyectado; la subida real a R2 queda marcada como **no verificada**.
+- **Límite de 4,5 MB de Vercel en el cuerpo de funciones:** el formulario sirve para `.sloopsong` reales pequeños (techno01 = 5,3 KB) y audios moderados; para archivos mayores hará falta subida firmada directa a R2 (fuera de alcance, documentado).
+- **Sesiones en memoria/BD y rate limit por instancia:** suficiente para desarrollo/una instancia; documentado.
+- **`db:reset` borra subidas locales:** se limpia `data/uploads` junto con PGlite; documentado como operación destructiva de desarrollo.
+- **Regresión de la fase 2:** los tests existentes (22) deben seguir en verde, ajustando solo lo que cambia por diseño (`downloadUrl`, `publicUrl` root-relative).
+
+## Archivos previsiblemente afectados (fase 3)
+
+`supabase/migrations/0002_auth_upload.sql`, `lib/{auth,upload,storage,queries,seed,migrate}.ts`, `scripts/db.ts`, `app/api/**`, `app/upload/page.tsx`, `app/song/[slug]/page.tsx`, `app/help/page.tsx`, `app/layout.tsx`, `app/globals.css`, `components/{Header,AuthModal,UploadForm}.tsx`, `context/AuthContext.tsx`, `public/seeds/techno01.sloopsong`, `tests/*.test.ts`, `package.json`, `package-lock.json`, `THIRD_PARTY.md`, `.env.example`, `README.md`, `.ai/*`.
+
+### Diagnóstico acotado — timeout de `/library` con Supabase
+
+**Objetivo:** aislar si las lecturas se atascan por el modo de conexión, sin depender de Next.js.
+
+1. Leer `listSongs`, `getPublicLists` y `getLibraryFacets` mediante `createDb`, usando los filtros de `/library` sin parámetros. Comparar la ejecución en serie y en paralelo con el pooler configurado; usar en paralelo el puerto de sesión como control, solo en memoria.
+2. Ejecutar el diagnóstico con `timeout --kill-after=2s 20s env -u DATABASE_URL node --env-file=.env.local --import tsx --input-type=module -`. Debe informar tiempo, resultado o timeout de cada caso, sin credenciales, y cerrar sus conexiones.
+3. Registrar diferencias y límite de la evidencia en `.ai/review.md`. `git status --short` solo debe sumar los cambios de documentación a los ya existentes.
+
+**Fuera de alcance:** escribir en Supabase/R2, resembra, cambios de código o de `.env.local`, reinicios y despliegue. Una prueba de lectura satisfactoria no valida por sí sola la autenticación ni la subida.

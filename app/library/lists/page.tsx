@@ -24,7 +24,7 @@ export default async function ListsPage() {
       <p className="notice-banner">
         <Icon name="info" size={16} />
         <span>
-          <strong>Solo listas públicas.</strong> Las cuentas y listas personales llegarán pronto. Mientras tanto,
+          <strong>Solo listas públicas.</strong> Las listas personales llegarán en la siguiente fase. Mientras tanto,
           explora las listas públicas de la comunidad.
         </span>
       </p>

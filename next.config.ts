@@ -11,7 +11,7 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   agentRules: false,
   experimental: { agentUpgrade: false },
-  serverExternalPackages: ['postgres', '@electric-sql/pglite'],
+  serverExternalPackages: ['postgres', '@electric-sql/pglite', '@aws-sdk/client-s3'],
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }];
   },

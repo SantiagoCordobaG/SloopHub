@@ -1,0 +1,609 @@
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { registerUser } from '../lib/auth';
+import { createPgliteDb, type Db } from '../lib/db';
+import { HttpError } from '../lib/http';
+import { migrate } from '../lib/migrate';
+import { crc32, fnv1a32 } from '../lib/sloopsong';
+import { createLocalStorage, type ObjectStorage } from '../lib/storage';
+import {
+  MAX_AUDIO_BYTES,
+  MAX_COVER_BYTES,
+  MAX_SLOOPSONG_BYTES,
+  createSongFromUpload,
+  detectAudio,
+  detectImage,
+  renderCoverSvg,
+  resolveDownload,
+  slugify,
+  uniqueSlug,
+} from '../lib/upload';
+
+const REAL_PATH = path.join(process.cwd(), 'techno01.sloopsong');
+const REAL_BYTES = new Uint8Array(fs.readFileSync(REAL_PATH));
+const REAL_SHA = 'fd765720688b6a66086004ace5632c5de6a8f8e2acebac02f988c6561ae7150f';
+const REAL_TEXT = fs.readFileSync(REAL_PATH, 'utf8');
+
+let db: Db;
+let userId: string;
+let tmpDir: string;
+let storage: ObjectStorage;
+
+const sha256 = (bytes: Uint8Array): string =>
+  crypto.createHash('sha256').update(bytes).digest('hex');
+
+async function expectHttpError(
+  promise: Promise<unknown>,
+  status: number,
+  code: string,
+): Promise<HttpError> {
+  try {
+    await promise;
+  } catch (err) {
+    assert.ok(err instanceof HttpError, `esperaba HttpError, recibí ${String(err)}`);
+    assert.equal(err.status, status);
+    assert.equal(err.code, code);
+    return err;
+  }
+  assert.fail('se esperaba un HttpError');
+}
+
+async function songCount(): Promise<number> {
+  const row = await db.one<{ c: number }>('SELECT COUNT(*)::int AS c FROM public.songs');
+  return Number(row?.c ?? 0);
+}
+
+function listFiles(dir: string): string[] {
+  if (!fs.existsSync(dir)) return [];
+  const out: string[] = [];
+  const walk = (current: string): void => {
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else out.push(path.relative(dir, full));
+    }
+  };
+  walk(dir);
+  return out.sort();
+}
+
+function corruptCrcFile(): Uint8Array {
+  const doc = JSON.parse(REAL_TEXT) as { objects: { data: string }[] };
+  const data = doc.objects[0]!.data;
+  const first = data[0] === 'A' ? 'B' : 'A';
+  doc.objects[0]!.data = first + data.slice(1);
+  return new Uint8Array(Buffer.from(JSON.stringify(doc), 'utf8'));
+}
+
+function fun5File(): Uint8Array {
+  const raw = Buffer.alloc(3816);
+  raw.writeUInt32LE(0x46554e36, 0);
+  raw.writeUInt32LE(3816, 4);
+  raw.writeInt16LE(120, 8);
+  for (let t = 0; t < 4; t++) {
+    const base = 76 + t * 934;
+    raw.writeInt16LE(16, base + 29 * 2);
+  }
+  raw.writeUInt32LE(fnv1a32(raw.subarray(0, raw.length - 4)), raw.length - 4);
+  raw.writeUInt32LE(0x46554e35, 0);
+  raw.writeUInt32LE(fnv1a32(raw.subarray(0, raw.length - 4)), raw.length - 4);
+  const doc = {
+    format: 'sloop-song',
+    version: 1,
+    name: 'Test',
+    firmware: 'FELUCCA SLOOP 2.8.5',
+    objects: [{ id: 0, len: raw.length, crc: crc32(raw), data: raw.toString('base64') }],
+  };
+  return new Uint8Array(Buffer.from(JSON.stringify(doc), 'utf8'));
+}
+
+const PNG_BYTES = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x01, 0x02, 0x03,
+]);
+const MP3_BYTES = new Uint8Array([0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+
+before(async () => {
+  db = await createPgliteDb(':memory:');
+  await migrate(db);
+  const user = await registerUser(db, {
+    username: 'uploader',
+    displayName: 'Uploader',
+    password: 'password-123',
+  });
+  userId = user.id;
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sloophub-upload-'));
+  storage = createLocalStorage(tmpDir);
+});
+
+after(async () => {
+  await db.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('upload: techno01.sloopsong real se sube, guarda campos reales y descarga idéntico', async () => {
+  const before = await songCount();
+  const created = await createSongFromUpload(db, storage, userId, {
+    file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong', mime: 'application/json' },
+    title: '  Techno01  ',
+    genre: 'Techno',
+    description: '  Bajada real  ',
+    tags: ['#hardware', ' demo '],
+    now: new Date('2026-12-29T12:00:00.000Z'),
+  });
+
+  assert.equal(created.slug, 'techno01');
+  assert.equal(created.title, 'Techno01');
+  assert.match(created.id, /^[0-9a-f-]{36}$/);
+  assert.equal(await songCount(), before + 1);
+
+  const row = await db.one<Record<string, unknown>>(
+    `SELECT id::text AS id, slug, title, creator_id::text AS creator_id, genre, description,
+            tags, bpm, musical_key, duration_sec, firmware, format_version, sections, tracks,
+            pattern_length, file_url, file_bytes, file_crc, file_sha256, cover_url, audio_url,
+            created_at
+       FROM public.songs WHERE id = $1`,
+    [created.id],
+  );
+  assert.ok(row);
+  assert.equal(row.slug, 'techno01');
+  assert.equal(row.title, 'Techno01');
+  assert.equal(row.creator_id, userId);
+  assert.equal(row.genre, 'Techno');
+  assert.equal(row.description, 'Bajada real');
+  assert.deepEqual(row.tags, ['hardware', 'demo']);
+  assert.equal(Number(row.bpm), 132);
+  assert.equal(row.musical_key, 'E Min');
+  assert.equal(Number(row.duration_sec), 29.09);
+  assert.equal(row.firmware, 'FELUCCA SLOOP 2.8.5');
+  assert.equal(Number(row.format_version), 1);
+  assert.equal((row.sections as unknown[]).length, 4);
+  assert.equal((row.tracks as unknown[]).length, 4);
+  assert.equal(Number(row.pattern_length), 64);
+  assert.equal(row.file_url, '/api/songs/techno01/download');
+  assert.equal(Number(row.file_bytes), 5376);
+  assert.equal(Number(row.file_crc), 2476984695);
+  assert.equal(row.file_sha256, REAL_SHA);
+  assert.equal(row.cover_url, `/api/media/covers/${created.id}.svg`);
+  assert.equal(row.audio_url, null);
+  assert.equal(new Date(String(row.created_at)).toISOString(), '2026-12-29T12:00:00.000Z');
+
+  // Objeto .sloopsong idéntico byte a byte.
+  const storedSong = await storage.get(`songs/${created.id}.sloopsong`);
+  assert.ok(storedSong);
+  assert.equal(sha256(storedSong.bytes), REAL_SHA);
+  assert.equal(storedSong.bytes.length, 5376);
+
+  // Portada SVG generada.
+  const coverAbs = path.join(tmpDir, 'covers', `${created.id}.svg`);
+  assert.equal(fs.existsSync(coverAbs), true);
+  const svgText = fs.readFileSync(coverAbs, 'utf8');
+  assert.ok(svgText.startsWith('<svg'));
+  assert.ok(svgText.includes('TECHNO01'));
+  assert.equal(svgText, renderCoverSvg({ title: 'Techno01', genre: 'Techno' }));
+
+  // Descarga: mismos bytes y sha256.
+  const download = await resolveDownload(db, storage, 'techno01');
+  assert.ok(download);
+  assert.equal(download.sha256, REAL_SHA);
+  assert.equal(download.fileBytes, 5376);
+  assert.equal(sha256(download.bytes), REAL_SHA);
+  assert.deepEqual([...download.bytes], [...REAL_BYTES]);
+});
+
+test('upload: CRC alterado → 422 CRC_MISMATCH sin fila nueva ni objetos', async () => {
+  const before = await songCount();
+  const filesBefore = listFiles(tmpDir);
+  const err = await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      file: { bytes: corruptCrcFile(), originalName: 'corrupta.sloopsong' },
+      title: 'Corrupta',
+      genre: 'Techno',
+    }),
+    422,
+    'CRC_MISMATCH',
+  );
+  assert.ok(err.message.length > 0);
+  assert.equal(await songCount(), before);
+  assert.deepEqual(listFiles(tmpDir), filesBefore);
+});
+
+test('upload: FUN5 → 422 UNSUPPORTED_PROJECT y no-JSON → 400 INVALID_JSON, sin residuos', async () => {
+  const before = await songCount();
+  const filesBefore = listFiles(tmpDir);
+
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      file: { bytes: fun5File(), originalName: 'fun5.sloopsong' },
+      title: 'FUN5',
+      genre: 'Techno',
+    }),
+    422,
+    'UNSUPPORTED_PROJECT',
+  );
+
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      file: { bytes: new Uint8Array(Buffer.from('no es json')), originalName: 'roto.sloopsong' },
+      title: 'Roto',
+      genre: 'Techno',
+    }),
+    400,
+    'INVALID_JSON',
+  );
+
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      file: { bytes: REAL_BYTES, originalName: 'techno01.json' },
+      title: 'Extensión mala',
+      genre: 'Techno',
+    }),
+    400,
+    'INVALID_FILE_TYPE',
+  );
+
+  assert.equal(await songCount(), before);
+  assert.deepEqual(listFiles(tmpDir), filesBefore);
+});
+
+test('upload: validaciones de título, género, descripción y etiquetas', async () => {
+  const before = await songCount();
+  const filesBefore = listFiles(tmpDir);
+  const base = { file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' } };
+
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, { ...base, title: '', genre: 'Techno' }),
+    422,
+    'INVALID_TITLE',
+  );
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, { ...base, title: 'x', genre: 'Techno' }),
+    422,
+    'INVALID_TITLE',
+  );
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, { ...base, title: 'a'.repeat(81), genre: 'Techno' }),
+    422,
+    'INVALID_TITLE',
+  );
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, { ...base, title: 'Válido', genre: 'Polka' }),
+    422,
+    'INVALID_GENRE',
+  );
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      ...base,
+      title: 'Válido',
+      genre: 'Techno',
+      description: 'x'.repeat(501),
+    }),
+    422,
+    'INVALID_DESCRIPTION',
+  );
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      ...base,
+      title: 'Válido',
+      genre: 'Techno',
+      tags: ['a', 'b', 'c', 'd', 'e', 'f', 'g'],
+    }),
+    422,
+    'INVALID_TAGS',
+  );
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      ...base,
+      title: 'Válido',
+      genre: 'Techno',
+      tags: ['x'.repeat(25)],
+    }),
+    422,
+    'INVALID_TAGS',
+  );
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      ...base,
+      title: 'Válido',
+      genre: 'Techno',
+      tags: ['a\u0001b'],
+    }),
+    422,
+    'INVALID_TAGS',
+  );
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      ...base,
+      title: 'Válido',
+      genre: 'Techno',
+      tags: ['   '],
+    }),
+    422,
+    'INVALID_TAGS',
+  );
+
+  assert.equal(await songCount(), before);
+  assert.deepEqual(listFiles(tmpDir), filesBefore);
+});
+
+test('upload: slug duplicado añade -2, -3; slugify normaliza y recorta', async () => {
+  assert.equal(slugify('Cámara Rápida!!'), 'camara-rapida');
+  assert.equal(slugify('   ¿¿???  '), 'cancion');
+  assert.equal(slugify('a'.repeat(100)).length, 60);
+
+  assert.equal(await uniqueSlug(db, 'Techno01'), 'techno01-2');
+
+  const second = await createSongFromUpload(db, storage, userId, {
+    file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
+    title: 'Techno01',
+    genre: 'Techno',
+  });
+  assert.equal(second.slug, 'techno01-2');
+
+  const third = await createSongFromUpload(db, storage, userId, {
+    file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
+    title: 'Techno01',
+    genre: 'Techno',
+  });
+  assert.equal(third.slug, 'techno01-3');
+
+  // Título largo con colisión: el sufijo no supera los 60 caracteres.
+  const longTitle = 'M' + 'a'.repeat(78);
+  const firstLong = await createSongFromUpload(db, storage, userId, {
+    file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
+    title: longTitle,
+    genre: 'House',
+  });
+  assert.equal(firstLong.slug.length, 60);
+  const secondLong = await createSongFromUpload(db, storage, userId, {
+    file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
+    title: longTitle,
+    genre: 'House',
+  });
+  assert.ok(secondLong.slug.length <= 60);
+  assert.ok(secondLong.slug.endsWith('-2'));
+});
+
+test('upload: portada inválida (SVG, magic falso, extensión/MIME incoherentes) → 400 sin residuos', async () => {
+  const before = await songCount();
+  const filesBefore = listFiles(tmpDir);
+  const base = {
+    file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
+    title: 'Portada Mala',
+    genre: 'Techno',
+  };
+
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      ...base,
+      cover: {
+        bytes: new Uint8Array(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')),
+        originalName: 'cover.svg',
+        mime: 'image/svg+xml',
+      },
+    }),
+    400,
+    'INVALID_COVER',
+  );
+  const fake = await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      ...base,
+      cover: { bytes: new Uint8Array([1, 2, 3, 4, 5]), originalName: 'cover.png', mime: 'image/png' },
+    }),
+    400,
+    'INVALID_COVER',
+  );
+  assert.equal(fake.message, 'La portada debe ser JPEG, PNG o WebP (SVG no permitido)');
+
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      ...base,
+      cover: { bytes: PNG_BYTES, originalName: 'cover.jpg', mime: 'image/png' },
+    }),
+    400,
+    'INVALID_COVER',
+  );
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      ...base,
+      cover: { bytes: PNG_BYTES, originalName: 'cover.png', mime: 'image/svg+xml' },
+    }),
+    400,
+    'INVALID_COVER',
+  );
+
+  assert.equal(await songCount(), before);
+  assert.deepEqual(listFiles(tmpDir), filesBefore);
+});
+
+test('upload: portada PNG válida y audio MP3 válido se aceptan y guardan con su extensión', async () => {
+  const coverBytes = new Uint8Array([...PNG_BYTES, 0xaa, 0xbb]);
+  const audioBytes = new Uint8Array([...MP3_BYTES, 0xcc, 0xdd]);
+  const created = await createSongFromUpload(db, storage, userId, {
+    file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
+    title: 'Con Portada',
+    genre: 'House',
+    cover: { bytes: coverBytes, originalName: 'portada.png', mime: 'image/png' },
+    audio: { bytes: audioBytes, originalName: 'preview.mp3', mime: 'audio/mpeg' },
+  });
+
+  const row = await db.one<{ cover_url: string; audio_url: string }>(
+    'SELECT cover_url, audio_url FROM public.songs WHERE id = $1',
+    [created.id],
+  );
+  assert.ok(row);
+  assert.equal(row.cover_url, `/api/media/covers/${created.id}.png`);
+  assert.equal(row.audio_url, `/api/media/audio/${created.id}.mp3`);
+
+  const storedCover = await storage.get(`covers/${created.id}.png`);
+  assert.ok(storedCover);
+  assert.deepEqual([...storedCover.bytes], [...coverBytes]);
+  assert.equal(storedCover.contentType, 'image/png');
+
+  const storedAudio = await storage.get(`audio/${created.id}.mp3`);
+  assert.ok(storedAudio);
+  assert.deepEqual([...storedAudio.bytes], [...audioBytes]);
+  assert.equal(storedAudio.contentType, 'audio/mpeg');
+
+  // Clientes como curl envían application/octet-stream: mandan los magic bytes.
+  const octet = await createSongFromUpload(db, storage, userId, {
+    file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
+    title: 'Con Portada Octet',
+    genre: 'House',
+    cover: { bytes: coverBytes, originalName: 'portada.png', mime: 'application/octet-stream' },
+  });
+  const octetRow = await db.one<{ cover_url: string }>(
+    'SELECT cover_url FROM public.songs WHERE id = $1',
+    [octet.id],
+  );
+  assert.equal(octetRow?.cover_url, `/api/media/covers/${octet.id}.png`);
+
+  // Auditoría de audio: WAV, OGG y M4A también se detectan.
+  assert.equal(detectAudio(new Uint8Array(Buffer.from('OggS....')))?.ext, 'ogg');
+  assert.equal(detectAudio(new Uint8Array(Buffer.from('RIFF\x00\x00\x00\x00WAVE')))?.ext, 'wav');
+  assert.equal(detectAudio(new Uint8Array(Buffer.from('\x00\x00\x00\x00ftypM4A ')))?.ext, 'm4a');
+  assert.equal(detectAudio(new Uint8Array([0xff, 0xfb, 0x90, 0x00]))?.ext, 'mp3');
+  assert.equal(detectAudio(new Uint8Array(Buffer.from('nope'))), null);
+  assert.equal(detectImage(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))?.ext, 'jpg');
+  assert.equal(detectImage(new Uint8Array(Buffer.from('RIFF\x00\x00\x00\x00WEBP')))?.ext, 'webp');
+  assert.equal(detectImage(new Uint8Array(Buffer.from('<svg/>'))), null);
+});
+
+test('upload: audio inválido o MIME/extensión incoherentes → 400 INVALID_AUDIO', async () => {
+  const before = await songCount();
+  const base = {
+    file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
+    title: 'Audio Malo',
+    genre: 'Techno',
+  };
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      ...base,
+      audio: { bytes: new Uint8Array([1, 2, 3, 4]), originalName: 'audio.mp3', mime: 'audio/mpeg' },
+    }),
+    400,
+    'INVALID_AUDIO',
+  );
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      ...base,
+      audio: { bytes: MP3_BYTES, originalName: 'audio.ogg', mime: 'audio/mpeg' },
+    }),
+    400,
+    'INVALID_AUDIO',
+  );
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      ...base,
+      audio: { bytes: MP3_BYTES, originalName: 'audio.mp3', mime: 'text/plain' },
+    }),
+    400,
+    'INVALID_AUDIO',
+  );
+  assert.equal(await songCount(), before);
+});
+
+test('upload: fallo de storage en el segundo put no inserta fila y limpia lo escrito', async () => {
+  const before = await songCount();
+  const filesBefore = listFiles(tmpDir);
+  const deleted: string[] = [];
+  const puts: string[] = [];
+  let putCount = 0;
+  const flaky: ObjectStorage = {
+    kind: 'local',
+    async put(key, bytes, contentType) {
+      putCount += 1;
+      if (putCount === 2) throw new Error('fallo simulado de almacenamiento');
+      puts.push(key);
+      await storage.put(key, bytes, contentType);
+    },
+    async get(key) {
+      return storage.get(key);
+    },
+    async delete(key) {
+      deleted.push(key);
+      await storage.delete(key);
+    },
+  };
+
+  await assert.rejects(
+    createSongFromUpload(db, flaky, userId, {
+      file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
+      title: 'Fallo Storage',
+      genre: 'Techno',
+      cover: null,
+    }),
+    /fallo simulado de almacenamiento/,
+  );
+
+  assert.equal(await songCount(), before);
+  assert.equal(puts.length, 1);
+  assert.deepEqual(deleted, puts);
+  assert.deepEqual(listFiles(tmpDir), filesBefore);
+});
+
+test('upload: límites de tamaño del archivo, portada y audio → 413 sin parsear ni escribir', async () => {
+  const before = await songCount();
+  const filesBefore = listFiles(tmpDir);
+  const base = {
+    file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
+    title: 'Demasiado Grande',
+    genre: 'Techno',
+  };
+
+  const bigFile = new Uint8Array(MAX_SLOOPSONG_BYTES + 1);
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      ...base,
+      file: { bytes: bigFile, originalName: 'grande.sloopsong' },
+    }),
+    413,
+    'FILE_TOO_LARGE',
+  );
+  assert.equal(MAX_SLOOPSONG_BYTES, 6 * 1024 * 1024);
+
+  const bigCover = new Uint8Array(MAX_COVER_BYTES + 1);
+  bigCover.set(PNG_BYTES.subarray(0, 8));
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      ...base,
+      cover: { bytes: bigCover, originalName: 'grande.png', mime: 'image/png' },
+    }),
+    413,
+    'FILE_TOO_LARGE',
+  );
+  assert.equal(MAX_COVER_BYTES, 3 * 1024 * 1024);
+
+  const bigAudio = new Uint8Array(MAX_AUDIO_BYTES + 1);
+  bigAudio.set(MP3_BYTES);
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      ...base,
+      audio: { bytes: bigAudio, originalName: 'grande.mp3', mime: 'audio/mpeg' },
+    }),
+    413,
+    'FILE_TOO_LARGE',
+  );
+  assert.equal(MAX_AUDIO_BYTES, 15 * 1024 * 1024);
+
+  assert.equal(await songCount(), before);
+  assert.deepEqual(listFiles(tmpDir), filesBefore);
+});
+
+test('upload: renderCoverSvg es determinista, escapa XML y usa paleta del género', () => {
+  const a = renderCoverSvg({ title: 'A & B <C>', genre: 'Techno' });
+  const b = renderCoverSvg({ title: 'A & B <C>', genre: 'Techno' });
+  assert.equal(a, b);
+  assert.ok(a.includes('A &amp; B &lt;C&gt;'));
+  assert.ok(!a.includes('<C>'));
+  assert.ok(a.includes('#00e5a0'));
+  const trance = renderCoverSvg({ title: 'A & B <C>', genre: 'Trance' });
+  assert.ok(trance.includes('#6ee7ff'));
+  assert.notEqual(a, trance);
+  const unknown = renderCoverSvg({ title: 'X', genre: 'Inexistente' });
+  assert.ok(unknown.includes('#00e5a0'));
+});

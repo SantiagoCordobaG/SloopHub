@@ -61,3 +61,17 @@
 - **Decisión:** `PrincipalPage.png`, `MovilPrincipal.png` y `CancionPage.png` (añadidas por el usuario en la raíz del proyecto) son la referencia visual oficial de esta entrega; se combinan con `.ai/design-spec.md`.
 - **Motivo:** el usuario las agregó al proyecto y pidió que el desarrollo continúe centrado en las interfaces.
 - **Consecuencia:** el frontend debe parecerse en estructura, jerarquía, paleta y densidad a esas capturas, adaptando el contenido de vídeo de la referencia móvil a canciones de SloopHub. No se mueven de la raíz ni se modifican.
+
+## 2026-12-29 — D13: fase 3 — cuentas propias, subida web y descargas verificadas
+- **Decisión:** iniciar la fase 3 a petición del usuario («incorporar canciones reales y comprobar sus descargas»), con el alcance elegido por el usuario: **formulario web con cuentas**. Implementar autenticación propia sobre PostgreSQL/PGlite (scrypt + sesiones con token hasheado en BD + cookie HttpOnly/SameSite=Lax), formulario `/upload` protegido, almacenamiento local (por defecto) o R2 (`@aws-sdk/client-s3`, carga diferida), y descarga por `/api/songs/<slug>/download` con comprobación SHA-256. El `techno01.sloopsong` real del usuario (sha256 `fd76…150f`) sustituye la copia recomprimida del seed.
+- **Motivo:** el usuario quiere subir canciones reales ya y verificar que la descarga devuelve el archivo exacto. Sin credenciales de Supabase/R2 en esta máquina, una auth propia sobre el PostgreSQL del proyecto es la única opción verificable de extremo a extremo; funciona igual contra Supabase vía `DATABASE_URL` y no expone credenciales (tablas con RLS sin políticas, escrituras solo server-side).
+- **Consecuencia:** la web deja de ser «solo lectura» en la cabecera (pasa a «Entrar» / `@usuario` + «Salir»); likes interactivos y listas personales siguen fuera de alcance. Supabase Auth, RLS de escritura con roles `anon`/`authenticated` y la subida firmada directa a R2 para cuerpos > 4,5 MB quedan documentados como pendientes. `db:reset` limpia también `data/uploads`. Los perfiles demo no tienen contraseña; los usuarios nuevos se registran desde la web.
+
+## 2026-12-29 — D14: diagnóstico de lectura de Supabase antes de desplegar
+- **Decisión:** con la aprobación del usuario, comparar las lecturas de la biblioteca con un plazo fijo y sin Next.js. Ninguna escritura remota, resembra ni cambio de configuración.
+- **Motivo:** el esquema y los datos se verificaron, pero varias peticiones HTTP agotaron su tiempo de espera; autenticar o subir por esa instancia todavía no está validado.
+
+## 2026-12-29 — D15: Session pooler 5432 en lugar de transaction pooler 6543
+- **Decisión:** usar el Session pooler de Supabase (puerto 5432) en `DATABASE_URL` para local y Vercel.
+- **Motivo:** `postgres.js` hace pipelining de consultas y el pooler compartido de transacciones (6543) no lo soporta: las lecturas concurrentes (`Promise.all` en `/library`, etc.) se cuelgan hasta el timeout de 300 s. Reproducido en local (6543 paralelo → timeout 12 s; 6543 serie OK; 5432 paralelo OK 4,5 s) y confirmado en Vercel (63 timeouts de 300 s con 6543; con 5432 `/library` 200 en 0,74 s y 0 errores en el deployment nuevo).
+- **Consecuencia:** README y `.env.example` recomiendan 5432. Si en el futuro se quiere transaction pooling (serverless a gran escala), habrá que cambiar de driver o evitar el pipelining de `postgres.js`; queda documentado.

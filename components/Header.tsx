@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Logo } from './ui';
+import { useAuth } from '@/context/AuthContext';
+import { Avatar, Logo } from './ui';
 
 const NAV = [
   { label: 'LIBRARY', href: '/library', match: (p: string) => p.startsWith('/library') || p.startsWith('/song/') },
@@ -13,6 +14,7 @@ const NAV = [
 
 export default function Header() {
   const pathname = usePathname() ?? '/';
+  const { user, status, openAuth, logout } = useAuth();
   return (
     <header className="topbar">
       <div className="topbar__inner">
@@ -38,9 +40,35 @@ export default function Header() {
           })}
         </nav>
         <div className="topbar__right">
-          <span className="solo-chip" title="SloopHub es de solo lectura mientras llegan las cuentas">
-            Solo lectura
-          </span>
+          {status === 'loading' ? (
+            <span className="topbar__placeholder" aria-hidden="true" />
+          ) : user ? (
+            <>
+              <Link
+                href={`/u/${user.username}`}
+                className="account-link"
+                aria-label={`Tu perfil: @${user.username}`}
+              >
+                <Avatar seed={user.avatarSeed} size={28} />
+                <span className="account-link__name">@{user.username}</span>
+              </Link>
+              <button
+                type="button"
+                className="btn btn--outline btn--sm account-logout"
+                onClick={() => void logout()}
+              >
+                SALIR
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="btn btn--primary btn--sm"
+              onClick={() => openAuth('login')}
+            >
+              ENTRAR
+            </button>
+          )}
         </div>
       </div>
     </header>

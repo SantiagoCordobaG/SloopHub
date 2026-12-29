@@ -46,6 +46,7 @@ async function main(): Promise<void> {
       throw new Error('db:reset solo está permitido con PGlite local; DATABASE_URL está definida.');
     }
     fs.rmSync(pgliteDir(), { recursive: true, force: true });
+    fs.rmSync(path.join(process.cwd(), 'data', 'uploads'), { recursive: true, force: true });
     const db = await createDb({ url: '' });
     try {
       await migrate(db);

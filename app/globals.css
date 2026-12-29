@@ -4189,3 +4189,69 @@ button:disabled {
 .soon-grid {
   align-items: start;
 }
+
+/* ---------------------------- fase 3: cuenta ----------------------------- */
+
+.account-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 15px;
+  text-decoration: none;
+}
+.account-link:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.account-link__name {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.access-cta > .ico {
+  color: var(--accent);
+}
+.access-cta__title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+.access-cta__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+@media (max-width: 720px) {
+  .topbar__right .btn,
+  .account-link,
+  .account-logout {
+    min-height: 44px;
+  }
+  .account-link {
+    padding: 0 8px;
+  }
+  .account-link__name {
+    display: none;
+  }
+  .account-logout {
+    padding: 6px 10px;
+  }
+  .topbar__placeholder {
+    width: 76px;
+    height: 34px;
+  }
+  .auth-tab {
+    min-height: 44px;
+  }
+  .access-cta__actions .btn {
+    min-height: 44px;
+  }
+}

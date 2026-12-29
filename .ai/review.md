@@ -131,3 +131,114 @@
   - **[SUGERENCIA]** `NEXT_PUBLIC_SITE_URL` está en `.env.example` pero aún no se usa en el código; reservado para metadata/canonical.
   - **[NO VERIFICADO — esperado]** Supabase real (conexión `postgres.js`, pooler, SQL Editor, RLS con roles `anon`/`authenticated`) y R2 real/subida: sin credenciales. Verificado el mismo SQL/seed/consultas con PGlite y tests de config de storage.
 - Estado: **fase 2 aprobada** para integrar y desplegar en Vercel con Supabase `DATABASE_URL`; pendientes de credenciales Supabase/R2 y de la siguiente fase (auth, RLS de escritura, subida R2, paginación y CSP).
+
+## Ronda 6 — Fase 3 / bloque 1: migración, servicio de auth y rutas /api/auth/*
+- Fecha: 2026-12-29 14:20 -05.
+- Auditado sobre el árbol de trabajo (sin commit): `supabase/migrations/0002_auth_upload.sql`, `lib/migrate.ts`, `lib/auth.ts`, `lib/rate-limit.ts`, `lib/http.ts`, `app/api/auth/{register,login,logout,me}/route.ts`, `tests/auth.test.ts`.
+- Verificado por el director:
+  - `npm test` → **37/37** (22 previos + 15 nuevos de auth), exit 0.
+  - `npm run typecheck` → exit 0; `env -u DATABASE_URL npm run build` → exit 0 (rutas `/api/auth/*` dinámicas).
+  - Migración 0002 idempotente con RLS activo y 0 políticas en `user_credentials`/`sessions`; `songs.file_sha256` añadida; `migrate()` aplica todos los `*.sql` ordenados y sigue siendo compatible con `migrate(db, file)`.
+  - Auth: scrypt + salt 16 bytes, `timingSafeEqual`, scrypt ficticio para usuario inexistente, token de 32 bytes base64url guardado solo como sha256, TTL 30 días, expiradas se borran al consultar, cookie `HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000` y `Secure` según `COOKIE_SECURE`/`NODE_ENV`, rate limit 5/10 min registro y 10/10 min login con `Retry-After`, comprobación de `Origin`, cuerpo JSON limitado a 8 KB, errores `{ error, code }` sin filtrar detalles, 500 genérico.
+  - `registerUser` y `loginUser` nunca devuelven `password_hash`; validaciones de username/displayName/password y 409 `USERNAME_TAKEN` (también captura 23505).
+- Hallazgos: ninguno bloqueante ni mayor. Sugerencias no bloqueantes: `errorResponse` no registra el error inesperado en logs del servidor (solo devuelve 500 genérico) — anotado para el bloque de operación; el rate limit es por instancia en memoria (documentado en README).
+- Estado: **bloque 1 aprobado**. Siguiente: bloque 2 (storage, subida, descarga, seed real de techno01).
+
+## Ronda 7 — Fase 3 / bloque 2: storage, subida, descarga y seed real
+- Fecha: 2026-12-29 14:30 -05.
+- Auditado: `lib/storage.ts`, `lib/upload.ts`, `app/api/songs/route.ts`, `app/api/songs/[slug]/download/route.ts`, `app/api/media/[...key]/route.ts`, `lib/seed.ts`, `lib/queries.ts`, `scripts/db.ts`, `next.config.ts`, `package.json`, `public/seeds/techno01.sloopsong`, `tests/upload.test.ts`, `tests/storage.test.ts`, `tests/queries.test.ts`.
+- Verificado por el director:
+  - `npm test` → **55/55** (37 previos + 18 nuevos), exit 0; `npm run typecheck` → exit 0; `env -u DATABASE_URL npm run build` → exit 0.
+  - `sha256sum techno01.sloopsong public/seeds/techno01.sloopsong public/sample/techno01.sloopsong` → los tres `fd765720688b6a66086004ace5632c5de6a8f8e2acebac02f988c6561ae7150f`.
+  - Seed guarda `file_sha256` real y `file_bytes` 5376; `queries.ts` expone `downloadUrl = /api/songs/<slug>/download`; `db:reset` limpia también `data/uploads`.
+  - Storage: claves estrictas `songs|covers|audio/<id>.<ext>` sin path traversal; local con `UPLOAD_DIR`; R2 con `@aws-sdk/client-s3` en `serverExternalPackages`, carga diferida y cliente inyectable probado con `Put/Get/DeleteObjectCommand`; `publicUrl` corregido (root-relative intactas, claves relativas → `/api/media/<key>` o base R2).
+  - Subida: sesión antes del cuerpo (401), same-origin, rate limit 20/h por usuario, límite de cuerpo 26 MB, límites por archivo (6/3/15 MB), magic bytes de imagen/audio, extensión/MIME coherentes, SVG de portada rechazado, SVG determinista generado si falta portada, tags normalizadas, slug único `-2`, inserción en transacción con `creator_id` de sesión, limpieza de objetos ante fallo. Parser reutilizado (CRC/FUN6/`order`).
+  - Descarga: bytes exactos, `Content-Disposition: attachment`, `Content-Type: application/octet-stream`, `Content-Length`, `ETag` + `X-Content-SHA256`; semillas leídas de `public/seeds` con regex y comprobación de path; subidas desde `songs/<id>.sloopsong`. Media: solo `covers/` y `audio/`, cache inmutable, `Range` 206/416, traversal → 404.
+  - Tests cubren: tecnox01 real (BPM 132, 4 secciones, 4 pistas, CRC 2476984695, 5376 bytes, sha256 real, bytes idénticos en descarga), CRC alterado → 422 `CRC_MISMATCH` sin residuos, FUN5/no-JSON, validaciones de metadatos, slug duplicado, portada/audio inválidos y válidos, fallo de storage a mitad limpia objetos, límites de tamaño, SVG escapado; storage local/R2; seed real.
+- Hallazgos:
+  - **[MENOR — CORREGIR EN BLOQUE 3]** `npm run build` emite aviso de Turbopack: `lib/storage.ts:299 Dynamic filesystem access causes tracing of the whole project` por `path.resolve(uploadDir || …)`; añadir `/*turbopackIgnore: true*/` y comprobar que desaparece.
+  - **[MENOR — CORREGIR EN BLOQUE 3]** En Vercel el handler de descarga de semillas lee `public/seeds` con `fs`; si el archivo no está en el bundle de la función debe caer a redirección 302 a `file_url` (`/seeds/<slug>.sloopsong`) en vez de 404.
+  - **[SUGERENCIA]** Colisión concurrente de slug (`23505`) devolvería 500 en vez de reintentar; aceptable para el volumen actual.
+  - **[SUGERENCIA]** `errorResponse` no registra errores 500 en logs; anotado para operación.
+  - **[NO VERIFICADO — esperado]** R2 real y PostgreSQL/Supabase remoto sin credenciales; probado con cliente S3 inyectado y PGlite.
+- Estado: **bloque 2 aprobado**; pendiente bloque 3 (interfaz de cuentas/subida, help/README y verificación en navegador).
+
+## Ronda 8 — Fase 3 / bloque 3: interfaz de cuentas/subida, docs y verificación final
+- Fecha: 2026-12-29 14:25 -05.
+- Auditado: `context/AuthContext.tsx`, `components/AuthModal.tsx`, `components/Header.tsx`, `components/UploadForm.tsx`, `app/upload/page.tsx`, `app/layout.tsx`, `app/song/[slug]/page.tsx`, `app/help/page.tsx`, `app/library/lists/page.tsx`, `app/globals.css`, `README.md`, `.env.example`, `THIRD_PARTY.md`, `lib/storage.ts` (ignore de Turbopack), `app/api/songs/[slug]/download/route.ts` (fallback 302) y `app/icon.svg` (añadido por el director).
+- Cambios triviales del director: `components/UploadForm.tsx` (aceptar `File.type` vacío en cliente y dejar la verdad al magic bytes del servidor), `app/icon.svg` (elimina el 404 de `/favicon.ico` en consola), `app/library/lists/page.tsx` (texto obsoleto de «cuentas y listas personales llegarán pronto» → «listas personales»).
+- Verificado por el director:
+  - `npm test` → **55/55**, exit 0; `npm run typecheck` → exit 0; `env -u DATABASE_URL npm run build` → exit 0 **sin aviso de Turbopack**.
+  - `npm run db:reset` → 8 perfiles, 12 canciones, 53 likes, 3 listas (2 públicas), 13 en listas; borra `data/uploads` (2 archivos de la prueba previa desaparecieron).
+  - **HTTP real** (`next start -p 3021`, `COOKIE_SECURE=false`, PGlite sembrado): `/api/auth/me` anónimo `{"user":null}`; registro 201 + `Set-Cookie: sloophub_session=…; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`; me autenticado; logout 204 y token viejo → `{"user":null}`; login incorrecto 401 `INVALID_CREDENTIALS` genérico; login correcto 200; registro duplicado 409 `USERNAME_TAKEN`; `POST /api/auth/login` con `Origin` ajeno → 403 `CROSS_ORIGIN`; `POST /api/songs` sin sesión → 401 `AUTH_REQUIRED`; subida real de `techno01.sloopsong` con cookie → 201 `slug: techno01-copia-curl`; descarga → 200 `Content-Disposition: attachment; filename="techno01-copia-curl.sloopsong"`, `Content-Type: application/octet-stream`, `ETag`/`X-Content-SHA256` y sha256 `fd765720688b6a66086004ace5632c5de6a8f8e2acebac02f988c6561ae7150f`; descarga de semilla `/api/songs/techno01/download` → mismo sha256 y `attachment`; CRC alterado → 422 `CRC_MISMATCH` y `/song/bad-crc` 404; portada generada `/api/media/covers/<uuid>.svg` → 200 `image/svg+xml`, cache inmutable, `Range: bytes=0-3` → 206 `bytes 0-3/4380`; archivos en `data/uploads/{songs,covers}`.
+  - **Playwright real** (`/tmp/opencode/e2e/phase3-audit.cjs`, 1440×900 y 390×844): **61/61 comprobaciones PASS**, 0 `pageerror`, 0 respuestas inesperadas ≥400, único error de consola el 401 esperado del login incorrecto. Flujo completo: anónimo ENTRAR y `/upload` con puerta sin form/input file; modal con título, foco en usuario y pestañas; registro → `@usuario` + SALIR + toast; `/upload` con formulario; archivo real → título prerrellenado «Techno01»; subida → `/song/techno01-2` con BPM 132, 4 secciones A–D, PISTAS (4), creador `@pw_user_…`, portada SVG cargada, aviso de sin audio y play deshabilitado; descarga desde el botón (nombre `techno01-2.sloopsong`, sha256 exacto `fd76…150f`); descarga de la semilla `techno01` (sha256 exacto); `/api/auth/me` con sesión; logout → ENTRAR y `/upload` gate; login incorrecto (error visible en modal, sigue abierto) y correcto; `/help` con 6 MB/15 MB/cuentas y sin «solo lectura»; `/library` con 13 canciones; móvil 390: cabecera, modal cabe en 390, formulario sin overflow, botón publicar 50 px de alto; a11y (1 h1, ids únicos, imágenes con alt, botones con nombre) en `/`, `/upload` anónimo y autenticado, `/song/techno01-2`.
+  - Capturas revisadas visualmente: `phase3-upload-gate.png`, `phase3-header-auth.png`, `phase3-upload-form-filled.png`, `phase3-song-uploaded.png`, `phase3-mobile-home.png`, `phase3-mobile-modal.png`, `phase3-mobile-upload.png`. Diseño coherente con la identidad (negro/verde, Terminus, bordes rectos).
+- Hallazgos:
+  - **[MENOR → RESUELTO]** Aviso de Turbopack por tracing de todo el proyecto en `lib/storage.ts`: corregido con `turbopackIgnore`; build sin aviso.
+  - **[MENOR → RESUELTO]** `/favicon.ico` 404 en consola: añadido `app/icon.svg`.
+  - **[MENOR → RESUELTO]** Texto obsoleto en `/library/lists` («Las cuentas y listas personales llegarán pronto»): actualizado.
+  - **[MENOR — ABIERTO/documented]** La subida multipart en Vercel está limitada a ~4,5 MB por función; para `.sloopsong` y audios moderados sirve; audio grande requerirá subida firmada directa a R2 (documentado en README).
+  - **[NO VERIFICADO — pendiente de credenciales del usuario]** R2 real y PostgreSQL/Supabase remoto: el usuario está creando el bucket; en cuanto rellene `.env.local` se prueba la subida real a R2.
+- Estado: **fase 3 aprobada en local** (PGlite + storage local). Pendiente únicamente la prueba real con R2 cuando el usuario configure sus credenciales.
+
+## Ronda 9 — Fase 3: verificación real con Cloudflare R2
+- Fecha: 2026-12-29 14:40 -05.
+- Contexto: el usuario creó el bucket `sloophub-assets` con acceso público R2.dev y rellenó `.env.local` (R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_PUBLIC_BASE_URL, `COOKIE_SECURE=false` para http local; `.env.local` está ignorado por git).
+- Verificado por el director con `next start -p 3021` (R2 activo, `storage.kind = r2`):
+  - Subida real de `techno01.sloopsong` sin portada ni audio (`title=Techno01 R2 SVG`) → 201; portada SVG generada en R2 accesible por `https://pub-…r2.dev/covers/<id>.svg` (200 `image/svg+xml`, 4372 bytes); objeto `songs/<id>.sloopsong` público (200, sha256 `fd76…150f`); descarga por `/api/songs/techno01-r2-svg/download` (200, `attachment`, `ETag`/`X-Content-SHA256`, sha256 `fd76…150f`). `data/uploads` vacío (0 archivos locales).
+  - Subida real con portada WebP y audio MP3 → 201 `techno01-r2-media`; ficha con URLs R2 públicas; cover público 200 `image/webp` (sha256 igual a `public/covers/techno01.webp`); audio público 200 `audio/mpeg` (sha256 igual a `public/audio/techno01.mp3`) y `Range: bytes=0-3` → 206 `bytes 0-3/349875`; canción pública y descarga app con sha256 `fd76…150f`.
+  - Playwright real sobre la ficha con R2: imagen cargada (`naturalWidth > 0`) desde `pub-….r2.dev`; botón Reproducir habilitado; audio reproduce desde la URL R2 (`paused:false`, `readyState:4`, duración 29,09 s); 0 errores de consola/red.
+  - Borrado real (`DeleteObject` con `getStorage().delete`): los 5 objetos de prueba desaparecen y las URLs públicas devuelven 404; después `npm run db:reset` deja la BD local en 8/12/53/3/13 y `data/uploads` vacío. Bucket limpio para las subidas del usuario.
+- Hallazgo corregido durante la prueba:
+  - **[MENOR → RESUELTO]** `lib/upload.ts::prepareCover` rechazaba `Content-Type: application/octet-stream` en la portada (curl lo envía así aunque el archivo sea WebP/PNG válido). Ahora acepta `application/octet-stream` (mandan magic bytes + extensión); test añadido en `tests/upload.test.ts`; `npm test` → **55/55**, `npm run typecheck` → 0, build → 0 sin avisos.
+- Docs actualizados: README y THIRD_PARTY reflejan que R2 real quedó verificado; `COOKIE_SECURE=false` es solo para pruebas locales por http (en Vercel dejar vacío/true).
+- Estado: **R2 real verificado**. Pendiente para desplegar: proyecto Supabase (`DATABASE_URL` + migraciones) y Vercel.
+
+## Ronda 10 — Supabase MCP conectado + migración 0002 aplicada en remoto
+- Fecha: 2026-12-29 14:30 -05.
+- Configuración: `opencode mcp add supabase --global --url 'https://mcp.supabase.com/mcp?project_ref=qfembmgopoigviytlqwy&features=…'` añadió el servidor remoto a `~/.config/opencode/opencode.jsonc` (backup `opencode.jsonc.bak.20261229-142313`); `opencode mcp list` → `✓ supabase connected`. Skills oficiales `supabase` y `supabase-postgres-best-practices` instaladas en `~/.agents/skills` con `npx skills add supabase/agent-skills -g -a opencode -s '*' -y`.
+- Estado inicial del proyecto Supabase (`qfembmgopoigviytlqwy`): 5 tablas de `0001_init.sql` ya existían (0 filas), RLS activo y 5 políticas SELECT; faltaban `user_credentials`, `sessions` y `songs.file_sha256` (0002).
+- Acción: aplicada migración `0002_auth_upload` vía MCP `apply_migration` → `success: true`.
+- Verificado vía MCP `execute_sql`: 7 tablas en `public` con RLS activo (`profiles, songs, likes, lists, list_songs, user_credentials, sessions`); `songs.file_sha256` existe (text); siguen exactamente 5 políticas SELECT públicas; `list_migrations` registra `0002_auth_upload`. Advisors de seguridad: solo INFO `rls_enabled_no_policy` en `sessions` y `user_credentials` (intencional: acceso solo server-side, sin políticas para anon/authenticated).
+- Pendiente: falta `DATABASE_URL` (pooler de transacciones, puerto 6543) en `.env.local`/Vercel para sembrar (`npm run db:seed`) y probar la app contra Supabase; después, despliegue en Vercel.
+
+## Ronda 11 — Supabase sembrado; verificación HTTP detenida por timeout
+- Fecha: 2026-12-29.
+- `npm run db:migrate` y `npm run db:seed` conectaron a PostgreSQL y terminaron con código 0. Lectura posterior por MCP: 8 perfiles, 12 canciones, 53 likes, 3 listas (2 públicas) y 13 canciones en listas. `techno01` tiene 5376 bytes y la huella del original. `db:seed` es destructivo; no repetir para diagnosticar.
+- **[MAYOR — ABIERTO]** `app/library/page.tsx:22` y otras páginas con BD: `/library` en el servidor del usuario (3000) no respondió en 25 s (`HTTP 000`); `/library`, `/explore` y `/song/techno01` agotaron 45 s en el servidor temporal (3022). El acceso a datos desde un script sí devolvió 12 canciones y la ficha de `techno01`. Causa no aislada; próxima comprobación propuesta: una sola ruta de lectura con plazo explícito para distinguir render de espera en la conexión.
+- Verificación de registro/subida/descarga con Supabase + R2: **no completada**. Cancelado el grupo del servidor temporal (`SIGTERM`, salida 143); `ss -ltnp` confirmó que el puerto 3022 dejó de escuchar y el 3000 siguió activo. No desplegar aún.
+
+## Ronda 12 — Causa del timeout reproducida sin Next.js
+- Fecha: 2026-12-29. Solo lectura en Supabase. Ejecutadas las mismas tres lecturas de `app/library/page.tsx:22` con `lib/db.ts:104–110`, usando conexiones independientes y 12 s de plazo por caso; proceso acotado por `timeout --kill-after=2s 20s`, salida 0.
+  - Pooler de transacciones, `6543` **en serie**: `OK` en 5230 ms, 12 canciones (incluida `techno01`), 2 listas públicas y filtros completos.
+  - Mismo `6543` **en paralelo**: `PROBE_TIMEOUT` en 12083 ms, sin completar las lecturas de canciones ni filtros. El único resultado parcial (1 lista) tampoco coincide con ambos controles.
+  - Mismo host y credenciales, puerto de sesión `5432` **en paralelo**, cambiado solo en memoria: `OK` en 4544 ms, las mismas 12 canciones, 2 listas y filtros.
+- **[MAYOR — CAUSA AISLADA, CORRECCIÓN PENDIENTE]** `lib/db.ts:104–110` + `app/library/page.tsx:22`: la combinación de lecturas concurrentes con el pooler compartido de transacciones falla incluso fuera del render. La [guía oficial de Postgres.js](https://supabase.com/docs/guides/database/postgres-js) documenta el bloqueo o mezcla de resultados con pipelining en ese modo. Corrección propuesta: usar el URI del pooler de sesión (`5432`) para el servidor local y validar `/library` por HTTP; elegir y probar una estrategia compatible antes de usar el modo de transacciones en producción.
+- No se modificaron `.env.local`, código, datos, R2 ni el servidor en ejecución. HTTP con puerto `5432` y registro/subida/descarga contra Supabase + R2 siguen sin verificarse.
+
+## Ronda 13 — Incidencia en la URL pública de Vercel
+- Fecha: 2026-12-29. URL confirmada por el campo `homepage` del repo GitHub: `https://sloop-hub.vercel.app`.
+- GET públicos sin escritura, `curl --connect-timeout 5 --max-time 14`: `/` → HTTP 200 en 1,30 s; `/help` → HTTP 200 en 0,51 s; `/library` → `curl: (28) Operation timed out after 14002 milliseconds with 0 bytes received`. No se observó un código 504 de Vercel: fue el límite del cliente.
+- La URL pública muestra «Solo lectura». `git ls-remote origin HEAD refs/heads/master` apunta a `bbe0e64` (fase 2) y los cambios de fase 3 siguen locales. En ese commit, `app/library/page.tsx` ya ejecuta las tres lecturas con `Promise.all` y `lib/db.ts` usa una conexión. Patrón compatible con la ronda 12, pero el valor efectivo de `DATABASE_URL` y el log de ejecución de Vercel no están verificados.
+- **[MAYOR — ABIERTO]** Recuperación propuesta si Production usa el pooler de transacciones: usar el URI de sesión (`5432`) y redesplegar el mismo código; comprobar `/library` en la URL pública. No se cambiaron variables, despliegues ni datos.
+
+## Ronda 14 — Revisión con MCP de Vercel: timeouts de 300 s en producción
+- Fecha: 2026-12-29. Solo lectura vía MCP de Vercel (equipo `team_gXHIYwfaPFHPaTr6RDDi3QcL`, proyecto `prj_1kW1WI3AhnFHX7GBzC70bDTCr9pS`).
+- Producción: `sloop-hub.vercel.app` → `dpl_Hyfs3nR9xvppHNseFoU16EgEBc53`, estado READY, target production, commit `bbe0e64` (fase 2, solo lectura, `master` remoto). Node 26.x, Fluid activo, región `iad1`, timeout por defecto 300 s. Los cambios de fase 3 siguen sin commitear ni subir.
+- Variables del proyecto Vercel: **solo `DATABASE_URL`** (tipo sensitive, targets production y preview); no están las 5 `R2_*` ni `COOKIE_SECURE` (correcto no definirla en prod). No se descifró el valor.
+- `get_runtime_errors` (3 h): 1 grupo, **63 errores**, 4 usuarios, ruta `/library` y otras (`/`, `/explore`, `/song/[slug].rsc`, `/u/[username].rsc`, `/index.rsc`); primer evento 18:47:18Z, último 19:53:59Z; mensaje: `Vercel Runtime Timeout Error: Task timed out after 300 seconds`. En `get_runtime_logs` (últimos 50 min) aparecen timeouts de `GET /`; el rango de 3 h falló por retención de 1 h del plan Hobby.
+- **[MAYOR — CAUSA PROBABLE, FALTA CONFIRMAR PUERTO EN VERCEL]** El patrón coincide con la ronda 12: lecturas en paralelo con `postgres.js` sobre el pooler compartido de transacciones (`6543`), que se cuelgan en vez de fallar. El `DATABASE_URL` local sigue en `6543`; el de Vercel no se descifró. Corrección propuesta: poner el URI de **Session pooler (`5432`)** en Production y redesplegar el mismo commit; después subir fase 3 (commit/push) y añadir las 5 variables `R2_*` a Vercel (sin ellas las subidas irían a `data/uploads`, efímero/read-only en Vercel). No se modificaron variables, despliegues ni datos.
+
+## Ronda 15 — Recuperación de producción tras cambiar a Session pooler
+- Fecha: 2026-12-29. El usuario actualizó `DATABASE_URL` en Vercel Production y redesplegó el mismo commit `bbe0e64` → nuevo deployment `dpl_9YBoseMFarW6NgNZc6yxMxSk4czu` (READY, creado 20:04:51Z; variable actualizada 20:04:45Z).
+- Verificado con `curl` contra `https://sloop-hub.vercel.app`: `/` 200 en 1,37 s (12 tarjetas), `/library` 200 en 0,74 s (12 tarjetas, `Techno01` presente), `/song/techno01` 200 en 1,56 s, `/help` 200 en 0,41 s; sin códigos de timeout en el HTML.
+- Verificado con MCP de Vercel: logs de error del nuevo deployment (`dpl_9YBoseM…`) en los últimos 15 min → ninguno. El grupo de 61 timeouts de `get_runtime_errors` corresponde al deployment anterior (`dpl_Hyfs3nR9…`, último evento 19:53:59Z). Variables del proyecto: solo `DATABASE_URL` (sensitive, production+preview), actualizada en el redeploy; no hay `R2_*`.
+- La página pública sigue siendo la fase 2 («Solo lectura»): los cambios de fase 3 siguen locales sin commit ni push. Próximo paso: verificar fase 3 contra Supabase (sesión 5432) + R2, añadir las 5 `R2_*` a Vercel Production, commit/push y deploy.
+
+## Ronda 16 — Fase 3 verificada contra Supabase (5432) + R2 real; docs de pooler corregidas
+- Fecha: 2026-12-29. `.env.local` actualizado por el usuario a Session pooler `5432`.
+- `npm test` → 55/55; `npm run typecheck` → 0; `npm run build` → 0 sin aviso de tracing.
+- E2E con `next start -p 3023` (Supabase 5432 + R2 real): `/library` 200 en 3,14 s; `/song/techno01` 200 en 3,81 s; `POST /api/auth/register` 201; `POST /api/songs` con `techno01.sloopsong` + portada WebP + audio MP3 → 201 `techno01-supa-e2e`; ficha 200 con URLs R2 públicas de portada/audio; descarga `/api/songs/techno01-supa-e2e/download` → 200 `attachment`, `ETag`/`X-Content-SHA256` y sha256 `fd76…150f`; objetos R2 públicos: cover 200 `image/webp` (sha256 = `public/covers/techno01.webp`), audio 200 `audio/mpeg` (sha256 = `public/audio/techno01.mp3`) con `Range: bytes=0-3` → 206, `songs/<id>.sloopsong` 200 sha256 `fd76…150f`; fila en Supabase con `file_bytes` 5376 y `file_sha256` real.
+- Limpieza: borrados canción y perfil de prueba (MCP SQL) y los 3 objetos R2 (`DeleteObject`); Supabase vuelve a 12 canciones, 8 perfiles, 53 likes, 3 listas (2 públicas), 13 en listas, 0 sesiones/credenciales; URLs públicas R2 → 404. Servidor de prueba 3023 detenido.
+- Docs corregidas: README y `.env.example` ahora indican **Session pooler (5432)** y advierten de que `6543` con `postgres.js` cuelga consultas concurrentes; Supabase real pasa de «no verificado» a verificado.
+- Estado: fase 3 lista para commit/push y despliegue; pendiente añadir `R2_*` a Vercel Production y desplegar.

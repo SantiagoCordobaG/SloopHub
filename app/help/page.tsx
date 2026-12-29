@@ -4,7 +4,8 @@ import { Icon } from '@/components/ui';
 
 export const metadata: Metadata = {
   title: 'Ayuda',
-  description: 'Cómo funciona SloopHub en su fase pública de solo lectura, créditos y qué llegará con las cuentas.',
+  description:
+    'Cómo funcionan las cuentas y la subida de canciones .sloopsong en SloopHub, límites de archivos, descargas y créditos.',
 };
 
 export default function HelpPage() {
@@ -16,7 +17,8 @@ export default function HelpPage() {
       <h1 className="page-title">Ayuda</h1>
       <p className="page-lead">
         SloopHub es una biblioteca comunitaria y no oficial para compartir canciones en formato <code>.sloopsong</code>{' '}
-        del sintetizador FM-1. Esta etapa es de <strong>solo lectura</strong>: no hay cuentas ni formularios de subida.
+        del sintetizador FM-1. Ya puedes <strong>crear una cuenta</strong>, entrar y <strong>subir tus canciones</strong>{' '}
+        desde <Link href="/upload">Subir canción</Link>.
       </p>
 
       <div className="help-grid">
@@ -35,39 +37,88 @@ export default function HelpPage() {
               Ver <Link href="/explore">tendencias</Link>, perfiles de creadores y las listas públicas de la comunidad.
             </li>
             <li>Usar el reproductor persistente: sigue sonando al navegar entre páginas.</li>
+            <li>
+              <strong>Crear una cuenta</strong> o iniciar sesión desde la cabecera y <strong>publicar canciones</strong>{' '}
+              en <Link href="/upload">Subir canción</Link>.
+            </li>
           </ul>
         </section>
 
         <section className="panel help-card">
           <h2>
-            <Icon name="lock" size={18} /> Qué llegará con las cuentas
+            <Icon name="person" size={18} /> Cuentas y sesión
           </h2>
-          <p>Pronto podrás iniciar sesión para participar en la comunidad. Llegarán entonces:</p>
           <ul>
-            <li>Los me gusta por usuario (ahora los contadores son datos estáticos).</li>
-            <li>Las listas personales, públicas o privadas.</li>
             <li>
-              La subida de canciones desde <Link href="/upload">Subir canción</Link>, con portada y audio de vista
-              previa opcionales.
+              Pulsa <strong>ENTRAR</strong> en la cabecera para iniciar sesión o cambia a la pestaña{' '}
+              <strong>CREAR CUENTA</strong> para registrarte.
+            </li>
+            <li>
+              El usuario tiene 3–24 caracteres (<code>a–z</code>, <code>0–9</code> y <code>_</code>), el nombre visible
+              es opcionalmente corto y la contraseña debe tener al menos 8 caracteres.
+            </li>
+            <li>
+              Al entrar verás tu <code>@usuario</code> en la cabecera (enlaza a tu perfil) y el botón <strong>SALIR</strong>.
+            </li>
+            <li>La sesión se guarda en una cookie <code>HttpOnly</code> de 30 días; las contraseñas se almacenan con hash scrypt.</li>
+            <li>Los perfiles demo son ficticios y no tienen contraseña: las cuentas nuevas se crean desde la web.</li>
+          </ul>
+        </section>
+
+        <section className="panel help-card">
+          <h2>
+            <Icon name="upload" size={18} /> Subir una canción
+          </h2>
+          <p>
+            Entra con tu cuenta y abre <Link href="/upload">Subir canción</Link>. El formulario pide:
+          </p>
+          <ul>
+            <li>
+              Un archivo <code>.sloopsong</code> <strong>obligatorio</strong> de hasta <strong>6 MB</strong> (formato
+              FUN6, SLOOP 2.6 o superior). SloopHub valida el archivo y extrae BPM, tonalidad, pistas, pasos y secciones.
+            </li>
+            <li>Título (2–80 caracteres), género de la lista, descripción opcional (≤ 500) y hasta 6 etiquetas (≤ 24 caracteres cada una).</li>
+            <li>
+              Portada <strong>opcional</strong> JPEG, PNG o WebP de hasta <strong>3 MB</strong>; si no adjuntas una, se
+              genera automáticamente una portada con la paleta del género.
+            </li>
+            <li>
+              Audio de vista previa <strong>opcional</strong> MP3, OGG, WAV o M4A de hasta <strong>15 MB</strong>.
             </li>
           </ul>
           <p>
-            Mientras tanto, las listas que ves en <Link href="/library/lists">Tu biblioteca</Link> son solo las públicas
-            de la comunidad.
+            <strong>El navegador no reproduce <code>.sloopsong</code>.</strong> Por eso las canciones pueden incluir un
+            audio de vista previa; si no lo adjuntas, la canción se publica sin vista previa reproducible.
+          </p>
+          <p>
+            SloopHub <strong>guarda el archivo original</strong> que subiste y la descarga devuelve exactamente ese mismo
+            archivo, byte a byte, con el nombre <code>&lt;slug&gt;.sloopsong</code>.
           </p>
         </section>
 
         <section className="panel help-card">
           <h2>
-            <Icon name="upload" size={18} /> El formato .sloopsong
+            <Icon name="lock" size={18} /> Qué llegará en la siguiente fase
+          </h2>
+          <p>Todavía quedan pendientes:</p>
+          <ul>
+            <li>Los <strong>me gusta interactivos</strong> por usuario (ahora los contadores son datos de la comunidad).</li>
+            <li>Las <strong>listas personales</strong>, públicas o privadas, y «Tu biblioteca» personal.</li>
+            <li>La <strong>recuperación de contraseña</strong> por email.</li>
+          </ul>
+          <p>
+            Mientras tanto, las listas que ves en <Link href="/library/lists">Tu biblioteca</Link> son las públicas de la
+            comunidad.
+          </p>
+        </section>
+
+        <section className="panel help-card">
+          <h2>
+            <Icon name="info" size={18} /> El formato .sloopsong
           </h2>
           <p>
             El archivo contiene el proyecto del secuenciador: BPM, tonalidad, pistas, pasos y secciones (A–D). SloopHub
-            lo valida y extrae esos datos para mostrar la ficha y el patrón.
-          </p>
-          <p>
-            <strong>El navegador no reproduce <code>.sloopsong</code>.</strong> Por eso las canciones pueden incluir un
-            audio de vista previa opcional.
+            lo valida (estructura, CRC32 y proyecto FUN6) y extrae esos datos para mostrar la ficha y el patrón.
           </p>
           <p>
             La vista previa web es una síntesis aproximada del patrón; <strong>no es el sonido del motor FM-1</strong>.
@@ -94,11 +145,13 @@ export default function HelpPage() {
         <h2>Datos demo, tecnología y créditos</h2>
         <p>
           Las canciones, creadores, portadas y audios de demostración son <strong>datos ficticios</strong> generados
-          localmente para probar la interfaz. Las cuentas y contraseñas de la entrega anterior ya no existen.
+          localmente para probar la interfaz. Los perfiles demo <strong>no tienen contraseña</strong>: las cuentas
+          nuevas se crean desde la web y se guardan en la base de datos.
         </p>
         <p>
           SloopHub está construido con <strong>Next.js 16</strong>, <strong>PostgreSQL (Supabase)</strong> y
-          almacenamiento <strong>R2-ready</strong>, con PGlite como base local de desarrollo y pruebas.
+          almacenamiento en <strong>Cloudflare R2</strong> (o local en <code>data/uploads</code>), con PGlite como base
+          local de desarrollo y pruebas.
         </p>
         <ul>
           <li>

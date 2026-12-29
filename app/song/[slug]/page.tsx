@@ -224,8 +224,9 @@ export default async function SongPage({ params }: { params: Promise<{ slug: str
                 <span>ME GUSTA ({formatCount(song.likes)})</span>
               </div>
               <p className="readonly-note">
-                <strong>Solo lectura.</strong> Los me gusta, las listas personales y la subida llegarán con las
-                cuentas.
+                <strong>Subida disponible con cuenta.</strong> Ya puedes publicar tus canciones desde{' '}
+                <Link href="/upload">Subir canción</Link>. Los me gusta y las listas personales llegarán en la
+                siguiente fase.
               </p>
               {song.publicLists.length > 0 && (
                 <div className="public-lists-chips">
