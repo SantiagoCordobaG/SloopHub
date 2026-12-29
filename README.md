@@ -68,8 +68,9 @@ exacta del `techno01.sloopsong` real (5376 bytes, SHA-256
   - `.sloopsong`: obligatorio, ≤ 6 MB, FUN6 (SLOOP 2.6+), validado con `parseSloopSong`
     (estructura, base64, `len`, CRC32, `order`). Se guarda el archivo original con nombre UUID.
   - Título 2–80, género de la lista, descripción ≤ 500, hasta 6 etiquetas de ≤ 24 caracteres.
-  - Portada opcional JPEG/PNG/WebP ≤ 3 MB (SVG rechazado); si falta se genera una portada SVG
-    determinista con la paleta del género.
+  - Portada opcional JPEG/PNG/WebP ≤ 3 MB y mínimo 200×200 px (SVG rechazado); se convierte
+    automáticamente en servidor a WebP (calidad 72, sin metadatos, centro-crop) y se ajusta a
+    600×600 px como máximo. Si falta se genera una portada SVG determinista con la paleta del género.
   - Audio de vista previa opcional MP3/OGG/WAV/M4A ≤ 15 MB; si falta, la canción se publica sin
     vista previa (el navegador no reproduce `.sloopsong`).
   - Los objetos se guardan en local (`data/uploads` o `UPLOAD_DIR`) o en R2 si está configurado.

@@ -391,3 +391,58 @@ Permitir que una persona cree una cuenta, inicie sesión y suba por la web canci
   personal, editar/eliminar canciones; Supabase Auth y RLS de escritura; recuperación y
   verificación por email; subida firmada directa a R2 para cuerpos >4,5 MB; CSP estricta con
   nonce; paginación de `/library`.
+
+---
+
+# Fase 4 — Portadas subidas: conversión automática a WebP y resolución reducida
+
+> Iniciada el 2026-12-29 a petición del usuario: «cada imagen que se suba se convierta en WebP automáticamente para reducir al máximo el peso, y que la resolución también sea baja; si no podemos adaptar la resolución, que sea obligatoria para el usuario una resolución».
+
+## Objetivo
+
+Toda portada de canción subida por el usuario se convierte en el servidor a **WebP** (calidad 72, sin metadatos), redimensionada para no superar **600×600 px** y con un **mínimo obligatorio de 200×200 px**; la resolución se adapta automáticamente, así que el usuario no elige resolución.
+
+## Alcance
+
+- Única imagen que se sube hoy en la app: campo `cover` (portada) de `POST /api/songs` → `lib/upload.ts` (`prepareCover`). No hay avatares ni otras subidas de imagen.
+- Conversión server-side con `sharp` (ya instalado como dependencia transitiva de `next@16.5.3`, versión 0.35.6; se declara dependencia directa `^0.35.6`).
+- Reglas: entrada JPEG/PNG/WebP ≤ 3 MB por magic bytes (igual que antes); salida siempre `covers/<uuid>.webp` (`contentType: image/webp`), `cover_url` en BD y almacenamiento `.webp`; centro-crop para encajar en 600×600 sin ampliar imágenes pequeñas; orientación EXIF aplicada (`rotate()`); metadatos EXIF/GPS eliminados; límite de entrada 24 MP (`limitInputPixels`) contra bombas de descompresión; imágenes corruptas o con magia válida pero contenido ilegible → 400 `INVALID_COVER`; imágenes con lado menor < 200 px → 400 `INVALID_COVER` (mensaje claro).
+- Aviso en el formulario `/upload`, página `/help` y `README.md`: la portada se convierte a WebP y se ajusta a 600×600 máx. (mín. 200×200).
+- Portada SVG generada (cuando no se sube imagen) se mantiene igual: no es una imagen subida.
+- Tests de `tests/upload.test.ts` actualizados y ampliados (conversión, redimensión, reducción de peso, PNG con alfa, corrupta, demasiado pequeña, límite de píxeles).
+
+## Fuera de alcance
+
+- Migrar portadas ya existentes (en producción solo hay una canción con portada SVG generada, no subida).
+- Convertir el audio de vista previa (no es imagen) ni cambiar sus límites.
+- Selector de resolución en el cliente (la adaptación automática lo hace innecesario).
+- Cambios de esquema, de almacenamiento (R2/local), de auth, de UI más allá de textos de ayuda; despliegue o escritura en Supabase/R2 de producción.
+
+## Requisitos
+
+- **W1:** dependencia directa `sharp` en `package.json` (rango `^0.35.6`, coherente con el lock) y `'sharp'` en `serverExternalPackages` de `next.config.ts`.
+- **W2:** `lib/upload.ts`: `prepareCover` asíncrona; convierte a WebP q72, effort 4, `resize({ width: 600, height: 600, fit: 'cover', position: 'centre', withoutEnlargement: true })`, `.rotate()`, sin metadatos; rechaza < 200×200 (`MIN_COVER_DIMENSION`), > 24 MP y decodificación fallida con 400 `INVALID_COVER`; conserva las validaciones de tamaño (3 MB), magic bytes, extensión y MIME; salida `keySuffix: 'webp'`, `contentType: 'image/webp'`.
+- **W3:** manejo de errores de `sharp` sin filtrar detalles internos y sin residuos en storage/BD (se mantiene la limpieza existente).
+- **W4:** textos de ayuda actualizados en `components/UploadForm.tsx` (hint del campo y lista de requisitos), `app/help/page.tsx` y `README.md` (sección de subida).
+- **W5:** tests: los existentes siguen pasando (actualizando los que esperaban `.png` en portada subida); nuevos tests deterministas que generan imágenes reales con `sharp` en memoria y comprueban: salida WebP con cabecera RIFF/WEBP, dimensiones ≤ 600×600, peso reducido frente al original, alfa preservado, BD con `cover_url` `.webp`, y rechazos (corrupta, < 200×200, > 24 MP) sin filas ni archivos residuales.
+- **W6:** documentación de trabajo: `.ai/decisions.md` (D19) y `.ai/review.md` (ronda de auditoría) actualizados; sin tocar datos de producción.
+
+## Criterios de aceptación (ejecutables)
+
+1. `npm test` → exit 0, todos los tests pasan, incluidos los nuevos de conversión WebP/redimensión/rechazos.
+2. `npm run typecheck` → exit 0.
+3. `npm run build` (sin variables de entorno) → exit 0.
+4. Un test sube una portada PNG/JPEG grande (p. ej. 1600×1200) y verifica que el objeto guardado es `covers/<uuid>.webp`, `image/webp`, de dimensiones ≤ 600×600 y de menor tamaño que la entrada; y que `songs.cover_url` apunta a `.webp`.
+5. Un test sube una portada de lado menor < 200 px y otro una imagen corrupta con cabecera PNG → 400 `INVALID_COVER`, sin fila nueva ni archivos en storage.
+6. `git diff --stat` limitado a `package.json`, `package-lock.json`, `next.config.ts`, `lib/upload.ts`, `tests/upload.test.ts`, textos de ayuda (`components/UploadForm.tsx`, `app/help/page.tsx`, `README.md`) y `.ai/*`; sin archivos basura.
+
+## Archivos previsiblemente afectados
+
+`package.json`, `package-lock.json`, `next.config.ts`, `lib/upload.ts`, `tests/upload.test.ts`, `components/UploadForm.tsx`, `app/help/page.tsx`, `README.md`, `.ai/plan.md`, `.ai/decisions.md`, `.ai/review.md`.
+
+## Riesgos
+
+- `sharp` en Vercel (Node 26, linux-x64): ya lo usa Next.js 16 para optimización de imágenes; se declara dependencia directa y external package para evitar fallos de bundling. No verificable en Vercel sin desplegar (fuera de alcance).
+- Imágenes WebP animadas: se decodifica solo el primer fotograma (salida estática), lo que reduce peso; aceptable para portadas.
+- Imágenes con perfil de color/EXIF raro: `sharp` puede rechazarlas; se devuelve 400 explicativo.
+- Calidad visual: q72 a 600 px puede mostrar artefactos en fotos con detalle; mitigable subiendo calidad si el usuario lo pide (parámetro único).

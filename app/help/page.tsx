@@ -79,8 +79,9 @@ export default function HelpPage() {
             </li>
             <li>Título (2–80 caracteres), género de la lista, descripción opcional (≤ 500) y hasta 6 etiquetas (≤ 24 caracteres cada una).</li>
             <li>
-              Portada <strong>opcional</strong> JPEG, PNG o WebP de hasta <strong>3 MB</strong>; si no adjuntas una, se
-              genera automáticamente una portada con la paleta del género.
+              Portada <strong>opcional</strong> JPEG, PNG o WebP de hasta <strong>3 MB</strong> y mínimo <strong>200×200 px</strong>;
+              se convierte automáticamente a <strong>WebP</strong> y se ajusta a <strong>600×600 px</strong> como máximo para
+              reducir su peso. Si no adjuntas una, se genera automáticamente una portada con la paleta del género.
             </li>
             <li>
               Audio de vista previa <strong>opcional</strong> MP3, OGG, WAV o M4A de hasta <strong>15 MB</strong>.

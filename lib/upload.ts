@@ -7,6 +7,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import sharp from 'sharp';
 import type { Db } from './db';
 import { HttpError } from './http';
 import { SloopError, parseSloopSong } from './sloopsong';
@@ -15,6 +16,11 @@ import { GENRES } from './types';
 
 export const MAX_SLOOPSONG_BYTES = 6 * 1024 * 1024;
 export const MAX_COVER_BYTES = 3 * 1024 * 1024;
+export const MIN_COVER_DIMENSION = 200;
+export const MAX_COVER_DIMENSION = 600;
+export const COVER_WEBP_QUALITY = 72;
+const COVER_WEBP_EFFORT = 4;
+const MAX_COVER_INPUT_PIXELS = 24_000_000;
 export const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
 export const MIN_TITLE_LENGTH = 2;
 export const MAX_TITLE_LENGTH = 80;
@@ -321,7 +327,7 @@ interface PreparedCover {
   contentType: string;
 }
 
-function prepareCover(cover: UploadFileInput): PreparedCover {
+async function prepareCover(cover: UploadFileInput): Promise<PreparedCover> {
   if (cover.bytes.length > MAX_COVER_BYTES) {
     throw new HttpError(413, 'La portada no puede superar los 3 MB', 'FILE_TOO_LARGE');
   }
@@ -359,7 +365,42 @@ function prepareCover(cover: UploadFileInput): PreparedCover {
       );
     }
   }
-  return { keySuffix: detected.ext, bytes: cover.bytes, contentType: detected.mime };
+  let output: Buffer;
+  try {
+    const pipeline = sharp(cover.bytes, {
+      limitInputPixels: MAX_COVER_INPUT_PIXELS,
+      animated: false,
+    }).rotate();
+    const meta = await pipeline.metadata();
+    if (!meta.width || !meta.height) {
+      throw new Error('imagen sin dimensiones');
+    }
+    if (Math.min(meta.width, meta.height) < MIN_COVER_DIMENSION) {
+      throw new HttpError(
+        400,
+        `La portada debe medir al menos ${MIN_COVER_DIMENSION}×${MIN_COVER_DIMENSION} px`,
+        'INVALID_COVER',
+      );
+    }
+    output = await pipeline
+      .resize({
+        width: MAX_COVER_DIMENSION,
+        height: MAX_COVER_DIMENSION,
+        fit: 'cover',
+        position: 'centre',
+        withoutEnlargement: true,
+      })
+      .webp({ quality: COVER_WEBP_QUALITY, effort: COVER_WEBP_EFFORT })
+      .toBuffer();
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    throw new HttpError(
+      400,
+      'La portada no es una imagen válida o supera el límite de píxeles permitido',
+      'INVALID_COVER',
+    );
+  }
+  return { keySuffix: 'webp', bytes: new Uint8Array(output), contentType: 'image/webp' };
 }
 
 function prepareAudio(audio: UploadFileInput): PreparedCover {
@@ -451,7 +492,7 @@ export async function createSongFromUpload(
   const tags = normalizeTags(input.tags);
 
   const preparedCover: PreparedCover = input.cover
-    ? prepareCover(input.cover)
+    ? await prepareCover(input.cover)
     : {
         keySuffix: 'svg',
         bytes: new Uint8Array(Buffer.from(renderCoverSvg({ title, genre }), 'utf8')),

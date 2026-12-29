@@ -367,7 +367,7 @@ export default function UploadForm() {
                 setError(null);
               }}
             />
-            <p className="field__hint">JPEG, PNG o WebP · máx. 3 MB. Si no eliges, se genera una.</p>
+            <p className="field__hint">JPEG, PNG o WebP · máx. 3 MB · mínimo 200×200 px. Se convierte automáticamente a WebP (máx. 600×600 px) para reducir su peso. Si no eliges, se genera una.</p>
             {cover && (
               <div className="chosen-file">
                 {coverPreview && <img src={coverPreview} alt="Vista previa de la portada" />}
@@ -464,7 +464,7 @@ export default function UploadForm() {
           <li>
             <Icon name="checkmark" size={14} />
             <span>
-              Portada opcional JPEG, PNG o WebP ≤ 3 MB; si falta, se genera una portada propia con el color del género.
+              Portada opcional JPEG, PNG o WebP ≤ 3 MB y mínimo 200×200 px; se convierte automáticamente a WebP de 600×600 px como máximo para reducir su peso. Si falta, se genera una portada propia con el color del género.
             </span>
           </li>
           <li>

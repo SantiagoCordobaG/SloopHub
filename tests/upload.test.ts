@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import sharp from 'sharp';
 import { registerUser } from '../lib/auth';
 import { createPgliteDb, type Db } from '../lib/db';
 import { HttpError } from '../lib/http';
@@ -11,8 +12,11 @@ import { migrate } from '../lib/migrate';
 import { crc32, fnv1a32 } from '../lib/sloopsong';
 import { createLocalStorage, type ObjectStorage } from '../lib/storage';
 import {
+  COVER_WEBP_QUALITY,
   MAX_AUDIO_BYTES,
   MAX_COVER_BYTES,
+  MAX_COVER_DIMENSION,
+  MIN_COVER_DIMENSION,
   MAX_SLOOPSONG_BYTES,
   createSongFromUpload,
   detectAudio,
@@ -69,6 +73,31 @@ function listFiles(dir: string): string[] {
   };
   walk(dir);
   return out.sort();
+}
+
+async function makePng(
+  width: number,
+  height: number,
+  options: { channels?: 3 | 4; alpha?: number } = {},
+): Promise<Uint8Array> {
+  const channels = options.channels ?? 3;
+  const alpha = options.alpha ?? 1;
+  const buf = await sharp({
+    create: {
+      width,
+      height,
+      channels,
+      background: { r: 40, g: 120, b: 200, alpha },
+    },
+  })
+    .png()
+    .toBuffer();
+  return new Uint8Array(buf);
+}
+
+function assertWebpHeader(bytes: Uint8Array): void {
+  assert.equal(Buffer.from(bytes.subarray(0, 4)).toString('ascii'), 'RIFF');
+  assert.equal(Buffer.from(bytes.subarray(8, 12)).toString('ascii'), 'WEBP');
 }
 
 function corruptCrcFile(): Uint8Array {
@@ -420,8 +449,12 @@ test('upload: portada inválida (SVG, magic falso, extensión/MIME incoherentes)
   assert.deepEqual(listFiles(tmpDir), filesBefore);
 });
 
-test('upload: portada PNG válida y audio MP3 válido se aceptan y guardan con su extensión', async () => {
-  const coverBytes = new Uint8Array([...PNG_BYTES, 0xaa, 0xbb]);
+test('upload: portada PNG válida se convierte a WebP y audio MP3 válido se guarda igual', async () => {
+  assert.equal(MIN_COVER_DIMENSION, 200);
+  assert.equal(MAX_COVER_DIMENSION, 600);
+  assert.equal(COVER_WEBP_QUALITY, 72);
+
+  const coverBytes = await makePng(800, 800);
   const audioBytes = new Uint8Array([...MP3_BYTES, 0xcc, 0xdd]);
   const created = await createSongFromUpload(db, storage, userId, {
     file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
@@ -436,13 +469,17 @@ test('upload: portada PNG válida y audio MP3 válido se aceptan y guardan con s
     [created.id],
   );
   assert.ok(row);
-  assert.equal(row.cover_url, `/api/media/covers/${created.id}.png`);
+  assert.equal(row.cover_url, `/api/media/covers/${created.id}.webp`);
   assert.equal(row.audio_url, `/api/media/audio/${created.id}.mp3`);
 
-  const storedCover = await storage.get(`covers/${created.id}.png`);
+  const storedCover = await storage.get(`covers/${created.id}.webp`);
   assert.ok(storedCover);
-  assert.deepEqual([...storedCover.bytes], [...coverBytes]);
-  assert.equal(storedCover.contentType, 'image/png');
+  assert.equal(storedCover.contentType, 'image/webp');
+  assertWebpHeader(storedCover.bytes);
+  const meta = await sharp(storedCover.bytes).metadata();
+  assert.equal(meta.format, 'webp');
+  assert.ok((meta.width ?? 0) <= MAX_COVER_DIMENSION);
+  assert.ok((meta.height ?? 0) <= MAX_COVER_DIMENSION);
 
   const storedAudio = await storage.get(`audio/${created.id}.mp3`);
   assert.ok(storedAudio);
@@ -460,7 +497,8 @@ test('upload: portada PNG válida y audio MP3 válido se aceptan y guardan con s
     'SELECT cover_url FROM public.songs WHERE id = $1',
     [octet.id],
   );
-  assert.equal(octetRow?.cover_url, `/api/media/covers/${octet.id}.png`);
+  assert.equal(octetRow?.cover_url, `/api/media/covers/${octet.id}.webp`);
+  assert.ok(await storage.get(`covers/${octet.id}.webp`));
 
   // Auditoría de audio: WAV, OGG y M4A también se detectan.
   assert.equal(detectAudio(new Uint8Array(Buffer.from('OggS....')))?.ext, 'ogg');
@@ -471,6 +509,138 @@ test('upload: portada PNG válida y audio MP3 válido se aceptan y guardan con s
   assert.equal(detectImage(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))?.ext, 'jpg');
   assert.equal(detectImage(new Uint8Array(Buffer.from('RIFF\x00\x00\x00\x00WEBP')))?.ext, 'webp');
   assert.equal(detectImage(new Uint8Array(Buffer.from('<svg/>'))), null);
+});
+
+test('upload: portada grande con detalle se redimensiona a 600×600 máx. y reduce peso sin restos', async () => {
+  const detail = Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1200">
+      <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#ff0055"/><stop offset="0.5" stop-color="#00ffaa"/>
+        <stop offset="1" stop-color="#2244ff"/>
+      </linearGradient></defs>
+      <rect width="1600" height="1200" fill="url(#g)"/>
+      <circle cx="400" cy="300" r="260" fill="#ffee00" opacity="0.7"/>
+      <text x="80" y="1100" font-size="140" fill="#ffffff">SLOOPHUB</text>
+    </svg>`,
+  );
+  const input = new Uint8Array(
+    await sharp({
+      create: {
+        width: 1600,
+        height: 1200,
+        channels: 3,
+        background: { r: 10, g: 10, b: 10 },
+      },
+    })
+      .composite([{ input: detail, top: 0, left: 0 }])
+      .jpeg({ quality: 100 })
+      .toBuffer(),
+  );
+
+  const filesBefore = listFiles(tmpDir);
+  const before = await songCount();
+  const created = await createSongFromUpload(db, storage, userId, {
+    file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
+    title: 'Portada Grande',
+    genre: 'Techno',
+    cover: { bytes: input, originalName: 'portada.jpeg', mime: 'image/jpeg' },
+  });
+
+  assert.equal(await songCount(), before + 1);
+  const stored = await storage.get(`covers/${created.id}.webp`);
+  assert.ok(stored);
+  assert.equal(stored.contentType, 'image/webp');
+  assertWebpHeader(stored.bytes);
+  const meta = await sharp(stored.bytes).metadata();
+  assert.equal(meta.format, 'webp');
+  assert.equal(meta.width, 600);
+  assert.equal(meta.height, 600);
+  assert.ok((meta.width ?? 0) <= MAX_COVER_DIMENSION);
+  assert.ok((meta.height ?? 0) <= MAX_COVER_DIMENSION);
+  assert.ok(stored.bytes.length < input.length, `${stored.bytes.length} no es menor que ${input.length}`);
+
+  const added = listFiles(tmpDir).filter((f) => !filesBefore.includes(f));
+  assert.deepEqual(added, [
+    `covers/${created.id}.webp`,
+    `songs/${created.id}.sloopsong`,
+  ]);
+});
+
+test('upload: portada PNG con alfa conserva transparencia en el WebP', async () => {
+  const input = await makePng(800, 800, { channels: 4, alpha: 0.5 });
+  const created = await createSongFromUpload(db, storage, userId, {
+    file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
+    title: 'Portada Alfa',
+    genre: 'Ambient',
+    cover: { bytes: input, originalName: 'portada.png', mime: 'image/png' },
+  });
+  const stored = await storage.get(`covers/${created.id}.webp`);
+  assert.ok(stored);
+  assertWebpHeader(stored.bytes);
+  const meta = await sharp(stored.bytes).metadata();
+  assert.equal(meta.format, 'webp');
+  assert.equal(meta.hasAlpha, true);
+  assert.ok((meta.width ?? 0) <= MAX_COVER_DIMENSION);
+  assert.ok((meta.height ?? 0) <= MAX_COVER_DIMENSION);
+});
+
+test('upload: portadas rechazadas (pequeña, corrupta, > 24 MP) → 400 INVALID_COVER sin residuos', async () => {
+  const before = await songCount();
+  const filesBefore = listFiles(tmpDir);
+  const base = {
+    file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
+    title: 'Portada Rechazada',
+    genre: 'Techno',
+  };
+
+  const small = await makePng(120, 120);
+  const smallErr = await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      ...base,
+      cover: { bytes: small, originalName: 'pequena.png', mime: 'image/png' },
+    }),
+    400,
+    'INVALID_COVER',
+  );
+  assert.equal(smallErr.message, 'La portada debe medir al menos 200×200 px');
+
+  const corruptErr = await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      ...base,
+      cover: { bytes: PNG_BYTES, originalName: 'rota.png', mime: 'image/png' },
+    }),
+    400,
+    'INVALID_COVER',
+  );
+  assert.equal(
+    corruptErr.message,
+    'La portada no es una imagen válida o supera el límite de píxeles permitido',
+  );
+
+  const huge = await new Promise<Uint8Array>((resolve, reject) => {
+    sharp({
+      create: {
+        width: 7000,
+        height: 4000,
+        channels: 3,
+        background: { r: 0, g: 0, b: 0 },
+      },
+    })
+      .png({ compressionLevel: 1 })
+      .toBuffer()
+      .then((buf) => resolve(new Uint8Array(buf)), reject);
+  });
+  await expectHttpError(
+    createSongFromUpload(db, storage, userId, {
+      ...base,
+      cover: { bytes: huge, originalName: 'enorme.png', mime: 'image/png' },
+    }),
+    400,
+    'INVALID_COVER',
+  );
+
+  assert.equal(await songCount(), before);
+  assert.deepEqual(listFiles(tmpDir), filesBefore);
 });
 
 test('upload: audio inválido o MIME/extensión incoherentes → 400 INVALID_AUDIO', async () => {
