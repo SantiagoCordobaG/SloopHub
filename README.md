@@ -215,6 +215,28 @@ data/                      PGlite y subidas locales en desarrollo (ignorado por 
 .ai/                       plan, decisiones, revisión y capturas de auditoría
 ```
 
+## Producción
+
+- **URL:** https://sloop-hub.vercel.app
+- **Repositorio:** GitHub `SantiagoCordobaG/SloopHub`, rama `master`. Un push a `master`
+  despliega automáticamente en Vercel (integración Git; deploy key SSH con write access para
+  el repo). El push por SSH usa la clave local `~/.ssh/sloophub_ed25519`.
+- **Proyecto Vercel:** `sloop-hub` (plan Hobby, Node 26.x, Fluid activo, región `iad1`,
+  timeout de función 300 s).
+- **Variables en Vercel Production (solo nombres):** `DATABASE_URL` (Session pooler de
+  Supabase, puerto **5432**), `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`,
+  `R2_SECRET_ACCESS_KEY`, `R2_PUBLIC_BASE_URL` y
+  `NEXT_PUBLIC_SITE_URL=https://sloop-hub.vercel.app`. No se define `COOKIE_SECURE=false` en
+  producción: en HTTPS la cookie es `Secure` por defecto. Los cambios de variables requieren
+  redeploy para aplicarse.
+- **Estado verificado (2026-12-29):** fase 3 desplegada y verificada en producción
+  (`dpl_CjLVgmNPBENMXUZoukJSFYc6HWVr` READY con el código de fase 3; después
+  `dpl_2Ag1vbGiJNLxkP5iMo38xQMyUSaA` READY con el commit de docs `9107863`). Supabase con las
+  migraciones `0001_init.sql` y `0002_auth_upload.sql` aplicadas (7 tablas con RLS) y los datos
+  demo intactos: 8 perfiles, 12 canciones, 53 likes, 3 listas (2 públicas) y 13 canciones en
+  listas. Bucket R2 verificado (acceso público R2.dev) y **con 0 objetos** al cierre de las
+  pruebas. Detalle de rondas en `.ai/review.md`.
+
 ## Pendiente (fases siguientes)
 
 - Me gusta interactivos y listas personales; «Tu biblioteca» personal; editar/eliminar canciones.
@@ -223,7 +245,6 @@ data/                      PGlite y subidas locales en desarrollo (ignorado por 
 - Recuperación de contraseña por email y verificación de email.
 - Subida firmada directa a R2 para cuerpos > 4,5 MB en Vercel.
 - CSP estricta con nonce para los scripts de hidratación de Next.
-- Verificación contra Supabase y R2 reales con credenciales del usuario.
 - Paginación de `/library` (hoy hasta 24 canciones; la consulta soporta `limit/offset` hasta 60).
 
 ## Notas y límites

@@ -361,3 +361,33 @@ Permitir que una persona cree una cuenta, inicie sesión y suba por la web canci
 3. Registrar diferencias y límite de la evidencia en `.ai/review.md`. `git status --short` solo debe sumar los cambios de documentación a los ya existentes.
 
 **Fuera de alcance:** escribir en Supabase/R2, resembra, cambios de código o de `.env.local`, reinicios y despliegue. Una prueba de lectura satisfactoria no valida por sí sola la autenticación ni la subida.
+
+### Estado final de la fase 3 (2026-12-29)
+
+- **Estado:** fase 3 completada, desplegada y verificada en producción en
+  https://sloop-hub.vercel.app (commit de código `a3b771b`, commit de docs `9107863`, ambos en
+  `origin/master`).
+- **Verificación local:** `npm test` 55/55; `npm run typecheck` 0; `npm run build` 0 sin avisos.
+- **Verificación HTTP:** local y producción (`/` 200, `/library` 200 con 12 tarjetas, `/upload`
+  200, `/help` 200, `/api/auth/me` → `{"user":null}`). Sin errores de runtime en el deployment
+  nuevo.
+- **Navegador real (Playwright, 1440×900 y 390×844):** 59/61 PASS; los 2 fallos son del script
+  (el 401 esperado del login incorrecto y prefetch `?_rsc=` cancelados). Flujo verificado:
+  registro → subida de `techno01.sloopsong` → ficha con portada SVG en R2 → descarga con
+  sha256 `fd765720688b6a66086004ace5632c5de6a8f8e2acebac02f988c6561ae7150f`; descarga de
+  `techno01` semilla con el mismo sha256; logout/login; móvil sin overflow; a11y OK.
+- **Servicios reales:** Supabase con migraciones `0001_init.sql` y `0002_auth_upload.sql`
+  aplicadas (7 tablas con RLS) y datos demo (8 perfiles, 12 canciones, 53 likes, 3 listas —2
+  públicas—, 13 canciones en listas); R2 real verificado (PutObject, lectura pública de
+  portada/audio con `Range`, GetObject y DeleteObject) y con 0 objetos al cierre. Datos de
+  prueba limpiados en Supabase y R2.
+- **Configuración de producción:** Vercel `sloop-hub` (Hobby, Node 26.x, Fluid, región `iad1`,
+  timeout 300 s); variables en Production: `DATABASE_URL` (Session pooler Supabase, puerto
+  5432), `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
+  `R2_PUBLIC_BASE_URL`, `NEXT_PUBLIC_SITE_URL`; sin `COOKIE_SECURE=false`. Deploy automático al
+  hacer push a `master` (integración Git; deploy key SSH con write access). Detalle en
+  `.ai/decisions.md` (D15, D16) y `.ai/review.md` (rondas 12–17).
+- **Pendientes fuera de alcance:** me gusta interactivos, listas personales/«Tu biblioteca»
+  personal, editar/eliminar canciones; Supabase Auth y RLS de escritura; recuperación y
+  verificación por email; subida firmada directa a R2 para cuerpos >4,5 MB; CSP estricta con
+  nonce; paginación de `/library`.
