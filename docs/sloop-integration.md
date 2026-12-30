@@ -323,3 +323,8 @@ components/SloopPlayer.tsx            # reproductor nativo (Fase 1) + mezclador/
 - El cambio de sección en modo Canción se agenda en `requestAnimationFrame` (jitter ≤ 1 frame); en pestañas en segundo plano puede retrasarse hasta que vuelva el frame (el reloj se recupera con `contextTime`).
 - `AudioContext` a 44,1 kHz obligatorio; sin `AudioWorklet` o sin esa frecuencia se muestra error y, si existe, se usa la vista previa MP3.
 - El WASM no se recompila en SloopHub (sin toolchain en la máquina): se fija el binario publicado con sha256.
+
+### 10.4 Producción (2026-12-30)
+
+- Commit `b2bdac9b7144cace620ef9a144f9c883e01fdcda` en `origin/master` (selectivo, solo esta integración; el trabajo de Turnstile/cuotas de la otra sesión sigue sin commitear). Deployment Vercel `dpl_BZXEAqp5R3xp2x659rbNwxch5GAp` READY, alias `sloop-hub.vercel.app`.
+- Verificado en producción sin escrituras: `/song/techno01-2` 200; `/api/songs/techno01-2/source` 200 JSON inline con sha256 `fd76…150f`; WASM servido 200 `application/wasm` con sha256 `6cecf8ee…2fb0`; worklet 200 `application/javascript`; Playwright: play/pausa/stop, mezclador, 3 piano rolls + 16 lanes, Exportar WAV 408 927 frames RMS 0,1726, sin errores de consola (10/10).
