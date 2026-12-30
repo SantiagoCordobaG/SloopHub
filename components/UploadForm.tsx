@@ -423,8 +423,8 @@ export default function UploadForm() {
         <p className="form-help">
           <Icon name="info" size={16} />
           <span>
-            El navegador no reproduce <code>.sloopsong</code>. Adjunta un audio de vista previa si quieres que la
-            canción se pueda escuchar en la web; sin él, se publica sin vista previa.
+            La ficha reproduce el <code>.sloopsong</code> con el motor nativo SLOOP en el navegador. El audio de vista
+            previa es opcional: adjúntalo solo si quieres una vista previa MP3 adicional.
           </span>
         </p>
 
@@ -474,8 +474,8 @@ export default function UploadForm() {
           <li>
             <Icon name="info" size={14} />
             <span>
-              El navegador no reproduce <code>.sloopsong</code>: la vista previa web es una aproximación y no el sonido
-              del FM-1.
+              La ficha reproduce el <code>.sloopsong</code> con el motor nativo SLOOP 2.8.5 (WASM) y permite exportar
+              WAV. El archivo no incluye samples de usuario USR, parches FM6 de usuario ni kits SYN.
             </span>
           </li>
           <li>
