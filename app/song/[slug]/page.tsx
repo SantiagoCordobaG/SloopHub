@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import SongPlayer from '@/components/SongPlayer';
+import SloopPlayer from '@/components/SloopPlayer';
 import SongSidebar from '@/components/SongSidebar';
 import { Avatar, HeartIcon, Icon, SectionTitle } from '@/components/ui';
 import { getDb } from '@/lib/db';
@@ -93,7 +93,7 @@ export default async function SongPage({ params }: { params: Promise<{ slug: str
               </div>
             </div>
 
-            <SongPlayer song={song} queue={queue} />
+            <SloopPlayer song={song} queue={queue} />
 
             <section className="song-block" aria-labelledby="song-sections-title">
               <h2 className="song-block__title" id="song-sections-title">
@@ -157,7 +157,9 @@ export default async function SongPage({ params }: { params: Promise<{ slug: str
                   })}
                 </div>
               )}
-              <p className="muted small">Vista previa web aproximada del patrón; no es el sonido del FM-1.</p>
+              <p className="muted small">
+                Resumen guardado al subir; el detalle y el audio real están en el reproductor nativo.
+              </p>
             </section>
 
             {(song.description || song.tags.length > 0) && (

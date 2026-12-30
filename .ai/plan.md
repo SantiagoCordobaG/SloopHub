@@ -446,3 +446,72 @@ Toda portada de canción subida por el usuario se convierte en el servidor a **W
 - Imágenes WebP animadas: se decodifica solo el primer fotograma (salida estática), lo que reduce peso; aceptable para portadas.
 - Imágenes con perfil de color/EXIF raro: `sharp` puede rechazarlas; se devuelve 400 explicativo.
 - Calidad visual: q72 a 600 px puede mostrar artefactos en fotos con detalle; mitigable subiendo calidad si el usuario lo pide (parámetro único).
+
+---
+
+# Fase 4 — Integración del motor musical de SLOOP FM1 (SLOOP 2.8.5)
+
+> Iniciada el 2026-12-29 a petición del usuario. Análisis completo en `docs/sloop-integration.md`.
+
+## Objetivo
+
+Que SloopHub cargue, valide, extraiga metadatos y **reproduzca nativamente** archivos `.sloopsong` reales (firmware SLOOP 2.8.5) en el navegador, reutilizando el motor DSP oficial compilado a WASM (GPL-3.0-only), sin hardware FM-1 y sin cambios de esquema en la base de datos.
+
+## Referencia oficial fijada
+
+- Repo `https://github.com/isod89/sloop-fm1`, rama `main`, commit `bac9c05ea7627449405aa10e48da21d75b6c8c56` (2026-11-03, versión 2.8.5).
+- Clon de análisis fuera del repo: `/tmp/opencode/sloop-fm1`.
+- Artefactos a vendorizar (verbatim, GPL-3.0-only):
+  - `docs/webapp/editor/sloop-preview.wasm` → `public/sloop/sloop-preview.wasm` (796 155 bytes, sha256 `6cecf8ee73bfbc6f653e6dbdce2371183813083b1269af208109d45ee28c2fb0`; idéntico al servido en vivo).
+  - `web/preview-worklet.js` → `public/sloop/preview-worklet.js` (idéntico al servido en vivo).
+
+## Alcance
+
+### Fase 1 (prioridad absoluta, en este orden)
+
+- **R1 — Subida y validación**: se conserva la subida actual (auth + R2/local + descarga verificada). Se amplía la validación: contenedor `sloop-song` v1, objetos 0 y 2–5 con CRC32/len/base64 estricto, `order` de 36 bytes válido (`count` 1–16, `loop` 0/1, escenas 0–3, `bars` 1–64), proyecto FUN6 (magic/size/FNV-1a/BPM) validado también para cada sección presente. Archivo original intacto.
+- **R2 — Metadatos**: decodificación completa de FUN6 (globals, sel, drdly, 4 pistas: motor, preset, 71 parámetros, pasos con notas/tiempos/flags/vel/level/ratchet, pasos de batería con 16 lanes, micro timing, fill conditions, parameter locks). Secciones A–D presentes (objetos 2–5) + orden. Duración real del loop por pista (según DIV/LEN) y de la canción solo si todas las escenas del orden existen. Referencias a recursos externos detectadas (samples USR1–4, parches FM6 de banco de usuario, kits USR/SYN). Sin inventar datos.
+- **R3 — Reproducción nativa**: decodificador FUN6 propio (isomorfo navegador/servidor) → estado del motor (`previewSnapshot` compatible) → AudioWorklet con el WASM oficial en el navegador. Endpoint `GET /api/songs/[slug]/source` para obtener el `.sloopsong` original (inline, mismo `resolveDownload`, seeds con redirección). Componente cliente en `/song/[slug]` con play/pausa/stop, volumen y progreso básico; sin audio ficticio. SSR intacto (todo el motor es cliente, carga diferida tras gesto del usuario).
+
+### Fase 2 (tras validar Fase 1)
+
+- **R4 — Controles**: progreso real (transporte del worklet), play/pausa/stop, volumen, tiempo transcurrido/duración del loop o canción.
+- **R5 — Canales y mezclador**: 4 canales con motor/preset/kit, nivel, pan, Mute y Solo en vivo (estado del motor, no solo UI).
+- **R6 — Visualización**: piano roll (notas, acordes, TIE/REST, acentos, slide, micro, locks), rejilla de batería (16 lanes, level/ratchet), sincronizadas con el paso real del motor; secciones A–D y reproducción de sección individual (y orden de canción si el motor/adaptador lo permiten).
+- **R7 — Exportación**: WAV por render offline del mismo WASM (sin tiempo real); descarga del `.sloopsong` original (ya existe, verificar sha256).
+
+### Fuera de alcance
+
+- Editor musical (editar patrones, sonidos, piano roll editable), grabación en vivo, SysEx/Web MIDI, hardware FM-1.
+- Samples de usuario USR1–4, banco FM6 de usuario, kits SYN y ajustes que no viajan en `.sloopsong` (solo se detectan y se informan como no incluidos).
+- Cambios de esquema en la base de datos (se usa el parser en cliente sobre el archivo original).
+- Reescribir el reproductor global `<audio>` de vistas previas; likes, listas personales, auth.
+- Soporte de proyectos FUN1–FUN5 (el firmware 2.8.5 escribe FUN6; se rechazan con mensaje claro).
+
+## Licencias (decisión D21)
+
+- Código de SLOOP/Felucca (firmware, `web/`, WASM): **GPL-3.0-only**. Incorporar el WASM/worklet obliga a distribuir SloopHub como obra combinada bajo GPL-3.0-only, con código fuente completo y avisos. Se añade `LICENSE` (GPL-3.0), `public/sloop/NOTICE.txt` (origen, commit, sha256, oferta de fuente) y se actualiza `THIRD_PARTY.md`, README y `/help`.
+- Samples internos del WASM: CC0 1.0 (VSCO-2 CE, VCSL, Sonic Pi). msfa: Apache-2.0. DaisySP (modelos PHYS): MIT. CrispyZebra (PHASE): GPL-3.0.
+- No se vendoriza la fuente del editor ni su interfaz; solo WASM + worklet verbatim y tablas de datos del formato (nombres de motores/presets/kits/parámetros/parches FM6 factory).
+
+## Criterios de aceptación (ejecutables)
+
+1. `npm test` → 0; incluye tests nuevos de decodificación FUN6 completa, secciones/orden, snapshot, render WASM real con `techno01.sloopsong` (energía > 0, muestras finitas y acotadas, transporte avanza), paridad TS vs worklet JS, WAV.
+2. `npm run typecheck` → 0. `npm run build` sin variables de entorno → 0.
+3. Auditoría de fidelidad (script en `/tmp/opencode`): estado construido por SloopHub vs estado del editor oficial (`previewSnapshot` del bloque PROTO de `web/editor.html` @ bac9c05) → audio idéntico muestra a muestra con el mismo WASM.
+4. E2E local aislado (PGlite + `UPLOAD_DIR` temporal, sin tocar Supabase/R2 de producción): registro → subida de `techno01.sloopsong` → `/song/<slug>` 200 → `/api/songs/<slug>/source` y `/download` devuelven sha256 `fd765720688b6a66086004ace5632c5de6a8f8e2acebac02f988c6561ae7150f` → Playwright: clic en play inicia el motor (AudioContext running, transporte avanza, UI refleja progreso/paso), stop detiene, sin errores de consola; si el archivo incluye secciones, se pueden reproducir; Mute/Solo cambian el estado enviado al motor; export WAV produce RIFF/WAVE 44.1 kHz con audio no silencioso; descarga intacta.
+5. Sin `.orig`, backups ni artefactos; `git status` limpio de secretos.
+6. `LICENSE`, `THIRD_PARTY.md`, `public/sloop/NOTICE.txt`, README y `/help` con licencia y atribuciones correctas.
+
+## Archivos previsiblemente afectados
+
+- `lib/sloopsong.ts` (isomorfo, decodificación completa), `lib/sloop/*` (constantes, snapshot, motor, WAV), `public/sloop/*` (WASM, worklet, NOTICE), `components/Sloop*.tsx`, `app/song/[slug]/page.tsx`, `app/api/songs/[slug]/source/route.ts`, `tests/*`, `app/globals.css`, `docs/sloop-integration.md`, `THIRD_PARTY.md`, `LICENSE`, `README.md`, `app/help/page.tsx`, `.ai/*`.
+
+## Riesgos
+
+- **GPL-3.0-only**: cambio de licencia del proyecto; decisión registrada en D21; si el usuario no la acepta, retirar `public/sloop/*` y los módulos `lib/sloop/*` deja el resto intacto.
+- **AudioContext a 44.1 kHz**: algunos navegadores/dispositivos no permiten fijar 44100; se detecta y se muestra error claro (no se resamplea el motor).
+- **Recursos no incluidos en `.sloopsong`**: samples USR, banco FM6, kits SYN → se detectan y se avisa; el motor reproduce lo incluido.
+- **Sections/song**: el WASM oficial no incluye `arranger.c`; el orden se orquesta en el adaptador (reinicio de transporte en límite de compás), con posible micro-hueco en el cambio.
+- **Peso**: WASM 796 KB + JS; carga diferida solo en la ficha al pulsar play.
+- **Sin Supabase/R2 de producción en pruebas**: se valida en local con PGlite y storage local; no se toca producción.

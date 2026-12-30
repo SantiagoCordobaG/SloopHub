@@ -88,8 +88,9 @@ export default function HelpPage() {
             </li>
           </ul>
           <p>
-            <strong>El navegador no reproduce <code>.sloopsong</code>.</strong> Por eso las canciones pueden incluir un
-            audio de vista previa; si no lo adjuntas, la canción se publica sin vista previa reproducible.
+            La ficha reproduce el <code>.sloopsong</code> con el <strong>motor nativo SLOOP 2.8.5</strong> en el
+            navegador. El audio de vista previa (MP3/OGG/WAV/M4A) es opcional; si no lo adjuntas, la canción se
+            publica igualmente y se escucha con el motor nativo.
           </p>
           <p>
             SloopHub <strong>guarda el archivo original</strong> que subiste y la descarga devuelve exactamente ese mismo
@@ -122,8 +123,11 @@ export default function HelpPage() {
             lo valida (estructura, CRC32 y proyecto FUN6) y extrae esos datos para mostrar la ficha y el patrón.
           </p>
           <p>
-            La vista previa web es una síntesis aproximada del patrón; <strong>no es el sonido del motor FM-1</strong>.
-            Los archivos <code>.sloopsong</code> sí son reales y se pueden descargar.
+            La ficha reproduce el archivo con el <strong>motor real del firmware SLOOP 2.8.5 compilado a WebAssembly</strong>{' '}
+            (sin FM-1 física): respeta notas, motores, presets, batería, BPM, mezclador y secciones, y permite exportar
+            la selección a WAV. Un <code>.sloopsong</code> solo contiene el loop, las secciones no vacías y su orden:
+            no incluye samples de usuario USR1–USR4, parches FM6 de usuario ni kits SYN, y la ficha lo avisa si el
+            proyecto los referencia. El archivo original se puede descargar sin modificar.
           </p>
         </section>
 
@@ -138,6 +142,12 @@ export default function HelpPage() {
           <p>
             La barra espaciadora alterna play/pausa cuando no estás escribiendo en un campo ni hay un diálogo abierto. El
             volumen y el silencio se recuerdan en este navegador.
+          </p>
+          <p>
+            En la ficha, el reproductor nativo permite elegir Loop, una sección A–D o la canción completa, silenciar o
+            aislar canales (Mute/Solo), ver el piano roll y la rejilla de batería sincronizados y exportar un WAV
+            (44,1 kHz, estéreo, 16 bits). El motor necesita audio a 44,1 kHz; si el dispositivo no lo ofrece se muestra
+            un error.
           </p>
         </section>
       </div>
@@ -164,7 +174,12 @@ export default function HelpPage() {
             <code>public/fonts/terminus/</code>).
           </li>
           <li>
-            Formato <code>.sloopsong</code>: referencia al proyecto SLOOP; SloopHub no copia código GPL del mismo.
+            Motor musical y formato <code>.sloopsong</code>: <strong>SLOOP / Felucca</strong> 2.8.5 (
+            <code>github.com/isod89/sloop-fm1</code>, commit <code>bac9c05</code>), licencia{' '}
+            <strong>GPL-3.0-only</strong>; SloopHub se distribuye bajo GPL-3.0-only con su código fuente y avisos en{' '}
+            <code>LICENSE</code>, <code>THIRD_PARTY.md</code> y <code>public/sloop/NOTICE.txt</code>. Incluye msfa
+            (Apache-2.0), modelos DaisySP/Rings (MIT), CrispyZebra (GPL-3.0) y samples internos CC0 (VSCO-2 CE, VCSL,
+            Sonic Pi).
           </li>
         </ul>
         <p className="muted">

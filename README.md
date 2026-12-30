@@ -72,7 +72,7 @@ exacta del `techno01.sloopsong` real (5376 bytes, SHA-256
     automáticamente en servidor a WebP (calidad 72, sin metadatos, centro-crop) y se ajusta a
     600×600 px como máximo. Si falta se genera una portada SVG determinista con la paleta del género.
   - Audio de vista previa opcional MP3/OGG/WAV/M4A ≤ 15 MB; si falta, la canción se publica sin
-    vista previa (el navegador no reproduce `.sloopsong`).
+    vista previa MP3: la ficha la reproduce igualmente con el motor nativo SLOOP (WASM).
   - Los objetos se guardan en local (`data/uploads` o `UPLOAD_DIR`) o en R2 si está configurado.
   - Respuesta 201 `{ song: { id, slug, title, url } }`; errores `{ error, code }`.
 - **Descarga:** `GET /api/songs/[slug]/download` devuelve el archivo original con
@@ -95,7 +95,7 @@ Todas las páginas que consultan BD son dinámicas (`force-dynamic`), así que
 | --- | --- |
 | `/` | Inicio: destacado (primera tendencia con audio), Tendencias, Recién subidas, Géneros y Creadores |
 | `/library` | Biblioteca: búsqueda, filtros (género, BPM mín/máx, firmware, con vista previa), orden popular/reciente, grid/lista, sidebar escritorio y bottom sheet en móvil; estado sincronizado con la URL |
-| `/song/[slug]` | Ficha: portada, creador y likes totales bajo la portada, reproductor, secciones, pistas con rejilla de pasos, INFO, descarga `.sloopsong`, contador de likes estático, nota de subida disponible, listas públicas donde aparece y relacionadas |
+| `/song/[slug]` | Ficha: portada, creador y likes totales bajo la portada, **reproductor nativo SLOOP** (play/pausa/stop, volumen, progreso, Loop/secciones/Canción, mezclador con Mute/Solo, piano roll, rejilla de batería, exportar WAV), secciones, pistas con rejilla de pasos, INFO, descarga `.sloopsong`, contador de likes estático, nota de subida disponible, listas públicas donde aparece y relacionadas |
 | `/explore` | Explorar: tendencias, recién subidas, géneros y creadores |
 | `/library/lists` | Listas públicas de la comunidad (las listas personales llegarán en la siguiente fase) |
 | `/library/lists/[id]` | Detalle de lista pública; una lista privada o inexistente responde 404 |
@@ -105,6 +105,7 @@ Todas las páginas que consultan BD son dinámicas (`force-dynamic`), así que
 | `/api/auth/register` · `/api/auth/login` · `/api/auth/logout` · `/api/auth/me` | Registro, login, logout y sesión actual |
 | `/api/songs` (`POST`) | Subida de canciones autenticada (multipart) |
 | `/api/songs/[slug]/download` | Descarga del `.sloopsong` original con cabeceras de adjunto |
+| `/api/songs/[slug]/source` | `.sloopsong` original servido inline (`application/json`) para el reproductor nativo del navegador |
 | `/api/media/[...key]` | Portadas y audios subidos (local o R2) |
 | `not-found` / `error` | 404 amable y error con botón Reintentar |
 
@@ -122,6 +123,33 @@ en móvil; play/pausa, anterior/siguiente, seek, volumen/silencio y atajo Espaci
 
 **Pendiente en la interfaz:** los me gusta siguen siendo contadores estáticos y no hay
 listas personales ni botón de eliminar/editar canciones.
+
+## Motor musical nativo (SLOOP 2.8.5)
+
+SloopHub reproduce los archivos `.sloopsong` en el navegador con el **motor real del firmware SLOOP
+2.8.5 compilado a WebAssembly** (`public/sloop/sloop-preview.wasm`, con el AudioWorklet
+`public/sloop/preview-worklet.js`), sin FM-1 física ni audio simulado. El archivo original se
+decodifica en el cliente (`lib/sloopsong.ts` → `lib/sloop/`), no se modifica y se sirve inline
+desde `/api/songs/[slug]/source`.
+
+- **Controles:** play/pausa (suspensión real del `AudioContext`), stop, volumen, progreso y tiempo.
+- **Selección:** Loop (objeto 0), secciones A–D presentes (objetos 2–5) y modo Canción siguiendo
+  el `order` del archivo (reinicia las pistas en cada límite de compás y termina o repite según
+  `loop`, como el firmware).
+- **Mezclador:** 4 canales con motor/preset/kit, nivel y pan como dato, y Mute/Solo aplicados en
+  vivo al motor.
+- **Visualización:** piano roll y rejilla de batería (16 lanes, nivel y ratchet) sincronizados con
+  el paso real del secuenciador; micro timing, fills, locks y acentos visibles.
+- **Exportar WAV:** render offline con el mismo WASM (44,1 kHz, estéreo, PCM 16 bits) de la
+  selección activa (un ciclo + 2 s de cola con fade-out). La descarga del `.sloopsong` original
+  sigue disponible y es byte a byte el archivo subido.
+- **Qué viaja en un `.sloopsong`:** loop, secciones no vacías y orden. **No** incluye samples de
+  usuario USR1–USR4, banco FM6 de usuario ni kits SYN; si el proyecto los referencia, la ficha lo
+  avisa. Proyectos FUN1–FUN5 no se admiten (el firmware 2.8.5 escribe FUN6).
+- **Licencia:** el motor oficial (SLOOP/Felucca, `github.com/isod89/sloop-fm1`, commit
+  `bac9c05`, versión 2.8.5) es **GPL-3.0-only**; por eso SloopHub se distribuye bajo
+  **GPL-3.0-only** (`LICENSE`, `THIRD_PARTY.md`, `public/sloop/NOTICE.txt`).
+- **Análisis y estrategia:** `docs/sloop-integration.md`.
 
 ## Variables de entorno
 
@@ -209,6 +237,8 @@ app/                       rutas App Router, páginas y route handlers (/api/aut
 components/                UI (SongCard, PlayerBar, LibraryBrowser, Modal, AuthModal, UploadForm, Header, ui…)
 context/                   PlayerProvider, ToastProvider y AuthProvider (cliente)
 lib/                       db, queries, seed, migrate, counts, storage, sloopsong, auth, upload, http, rate-limit, types, format
+lib/sloop/                 motor nativo: constants, snapshot (FUN6→worklet), firmware-audio, engine, render, wav, song-source
+public/sloop/              sloop-preview.wasm + preview-worklet.js (SLOOP 2.8.5, GPL-3.0-only) y NOTICE.txt
 scripts/db.ts              migrate / seed / reset (reset borra data/pglite y data/uploads)
 supabase/migrations/       0001_init.sql (esquema, índices y RLS de lectura) y 0002_auth_upload.sql (credenciales, sesiones, file_sha256)
 tests/                     parser, consultas + seed + migración, storage, auth, subida/descarga
@@ -254,11 +284,16 @@ data/                      PGlite y subidas locales en desarrollo (ignorado por 
 
 - **`db:reset` es destructivo:** borra `data/pglite` y `data/uploads` (subidas locales) antes de
   recrear y sembrar.
-- El formato `.sloopsong` (SLOOP/FUN6) pertenece a SLOOP (GPL-3.0); el parser de
-  `lib/sloopsong.ts` es una implementación propia basada en la descripción pública
-  del formato, sin código GPL. Ver `THIRD_PARTY.md`.
-- Las vistas previas de audio son una síntesis aproximada del patrón, no el motor
-  FM-1.
+- **Licencia GPL-3.0-only:** SloopHub incorpora el motor oficial de SLOOP/Felucca
+  (`public/sloop/sloop-preview.wasm` y `preview-worklet.js`, commit `bac9c05`, SLOOP 2.8.5), por lo
+  que la obra combinada se distribuye bajo GPL-3.0-only (`LICENSE`, `THIRD_PARTY.md`,
+  `public/sloop/NOTICE.txt`). El decodificador FUN6 (`lib/sloopsong.ts`), el adaptador y la UI son
+  código propio. Ver `docs/sloop-integration.md`.
+- La ficha reproduce el `.sloopsong` con el motor nativo. Los MP3 de vista previa de las semillas
+  son una síntesis aproximada y solo se usan como respaldo si el archivo no se puede abrir.
+- El motor nativo exige un `AudioContext` a 44,1 kHz (si el dispositivo no lo ofrece, muestra un
+  error claro). El WASM no incluye samples de usuario, banco FM6 ni kits SYN (no viajan en
+  `.sloopsong`).
 - Los perfiles demo son ficticios y no tienen contraseña; las cuentas nuevas se crean desde la web.
 - La entrega Vite/Express anterior queda conservada en la etiqueta `v0.1-vite`
   (commit `6f53493`), accesible desde el historial de git.

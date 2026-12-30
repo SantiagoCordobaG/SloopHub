@@ -1,0 +1,49 @@
+SLOOP / Felucca audio engine for SloopHub
+=========================================
+
+Files in this directory:
+  sloop-preview.wasm   WebAssembly build of the SLOOP (Felucca) firmware DSP,
+                       clock and sequencer, with hardware and user flash
+                       replaced by RAM (firmware/host/preview.c).
+                       Size: 796155 bytes
+                       SHA-256: 6cecf8ee73bfbc6f653e6dbdce2371183813083b1269af208109d45ee28c2fb0
+  preview-worklet.js   AudioWorklet adapter (FirmwareAudio + SloopProcessor
+                       'sloop-preview'). Unmodified copy of web/preview-worklet.js.
+                       SHA-256: a9c7f661c0786aa29e06fc9c2946adb40ecf2a5bb418e98b56d7d503f6d8ff4d
+
+Both files are taken verbatim (no modifications) from:
+  Repository: https://github.com/isod89/sloop-fm1
+  Branch:     main
+  Commit:     bac9c05ea7627449405aa10e48da21d75b6c8c56  (SLOOP 2.8.5, 2026-11-03)
+  Paths:      docs/webapp/editor/sloop-preview.wasm
+              web/preview-worklet.js
+              docs/webapp/editor/preview-worklet.js (identical)
+
+License
+-------
+The SLOOP firmware, the web editor and this WASM build are free software under
+the GNU General Public License, version 3 only (GPL-3.0-only). The full text is
+in the LICENSE file at the root of this repository (copied from the upstream
+LICENSE). SloopHub is distributed as a combined work under GPL-3.0-only.
+
+Complete corresponding source code:
+  - SloopHub: https://github.com/SantiagoCordobaG/SloopHub
+  - Upstream engine and build script (tools/build_preview.py, firmware/,
+    tools/wasm_shim/): https://github.com/isod89/sloop-fm1 at commit
+    bac9c05ea7627449405aa10e48da21d75b6c8c56
+
+Third-party components inside the WASM
+--------------------------------------
+  - msfa (the FM6 synthesis core of Dexed): Apache License 2.0,
+    Copyright 2012 Google Inc., 2016-2025 Pascal Gauthier. See
+    LICENSES/Apache-2.0-msfa.txt upstream and THIRD_PARTY.md.
+  - PHYS engine models from DaisySP (Electrosmith, Emilie Gillet) and Rings'
+    sympathetic strings (Emilie Gillet): MIT.
+  - PHASE oscillator (port of CrispyZebra by Leo Kuroshita): GPL-3.0.
+  - Built-in SAMPLE/GRAIN sample sets: CC0 1.0 (VSCO-2 Community Edition,
+    VCSL by Versilian Studios; Sonic Pi sample set). Provenance upstream in
+    assets/samples-cc0/ATTRIBUTION.txt.
+  - Fukiai font and Terminus font of the web editor: NOT included here.
+
+No hardware, USB/MIDI or network access is performed by these files: the WASM
+module has zero imports and renders 44.1 kHz stereo audio on demand.
