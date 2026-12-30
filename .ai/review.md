@@ -409,3 +409,67 @@
   - HTML de `/library` contiene «Cargando biblioteca» y `/explore` contiene «Cargando explorar» (fallbacks de `loading.tsx` incluidos para prefetch).
   - Playwright real contra producción (1440×900): clic en EXPLORE → esqueleto `[role="status"]` visible y luego `h1` «Explorar» en 181 ms; clic en LIBRARY → esqueleto visible y luego `h1` «Biblioteca de canciones» en 83 ms; **0 errores de consola**.
 - Estado: **desplegado y verificado en producción**.
+
+## Ronda 33 — Auditoría técnica y documentación de SLOOP FM1 2.8.5 (D27)
+- Fecha: 2026-12-30. Encargo: documentación exhaustiva del formato, límites, MIDI, estándar recomendado, conversor futuro y licencias sin tocar código de producción.
+- Entregable auditado: `docs/sloop-fm1-audit.md` (nuevo, 1 548 líneas, 125,5 KB) con secciones 0, 1, 2, 3, 4, 5, 7, 8 y apéndices; 4 diagramas Mermaid (jerarquía, flujo Song, secuencia `.sloopsong`, pipeline del conversor); tablas de campos FUN6/track/steps/order, parámetros de pista (63) y globales (50), 153 presets, 16 lanes y 46 kits; referencias a archivo/función/línea del firmware 2.8.5 y de SloopHub.
+- Verificación ejecutada por el director:
+  - `git status --short` → solo `.ai/plan.md` modificado y `docs/sloop-fm1-audit.md` nuevo (más untracked preexistentes `.playwright-mcp/` y `:memory:/`); `git diff --stat` → sin cambios en `app/ components/ context/ lib/ public/ supabase/` ni `docs/sloop-integration.md`.
+  - `npm test` → **95/95 pass, 0 fail**; `npm run typecheck` → exit 0.
+  - `grep -c '^```mermaid' docs/sloop-fm1-audit.md` → **4**; encabezados de secciones 1/2/3/4/5/7/8 presentes; `grep -Ei 'password|secret|token|DATABASE_URL|R2_ACCESS|TURNSTILE_SECRET'` → sin coincidencias (sin secretos).
+  - Evidencia técnica incorporada: `/tmp/opencode/smf-audit.cjs` (Node) verificó Type 0/1/2 aceptados, SMPTE rechazado, primer tempo gana (140 vs 90), FIFO de notas, canales fusionados en `toSteps`, reporte synth `{notes:11,steps:5,moved:1,chordCut:1,overlap:1,dropped:1,merged:1}`, drums `on=23/lvl[1]=1,lvl[2]=2,lvl[4]=3`, export `fromSteps` (dur 71, vel 42/72), `write/read` 132 BPM, `fromDrums` (dur 6, vel 100/42). Inspección de `techno01.sloopsong`: JSON `sloop-song` v1, `order` 36 B `[4,0,...]`, objeto 0 `len 3816`.
+- Hallazgos de la auditoría:
+  - **[MENOR — DOCUMENTADO]** H1: `lib/sloop/tables.json` contiene 115 nombres de presets (mock del editor) frente a 153 de fábrica en firmware 2.8.5 (faltan 38: ANALOG 15/22, DIGITAL 14/22, PHASE 5/8, LOFI 3/8, SAMPLE 10/11, VOICE 5/7, TRIO 8/14, WHEEL 4/8, GRAIN 6/8); afecta solo a nombres mostrados. Recomendación futura: regenerar tablas desde firmware.
+  - **[MENOR — DOCUMENTADO]** H4: `lib/sloop/snapshot.ts` `buildSongEntryState` replica `G_DRLVL/G_DRREV/G_DRDLY` pero no decodifica textura empaquetada en `rsv`/`g[G_DRCH]`/`g[G_INFO]`; `detectExternalResources` lee `globals[37]` pero `globals` tiene 32 entradas (no detecta textura USR). Limitación de fidelidad/aviso, fuera de este encargo.
+  - **[MENOR — DOCUMENTADO]** H5: `THIRD_PARTY.md` mantiene menciones a MP3/ffmpeg ya retirados (D22–D23).
+  - **[MENOR — DOCUMENTADO]** H6: iconos Fukiai de SloopHub bajo HPL 1.0 (no el `fukiai.ttf` MIT del editor oficial); posible fricción con GPL-3.0-only/monetización; revisión legal recomendada.
+  - **[NO VERIFICADO]** hardware FM-1 físico, compilación del firmware/WASM, releases/changelog por red, pruebas de producción (fuera de alcance; no se tocó código).
+- Estado: **aprobado**. Documentación entregada; sin cambios de código de producción; no se hizo commit ni despliegue.
+
+## Ronda 34 — Registrar como pendiente la exportación directa FM-1 → `/upload` (D28)
+- Fecha: 2026-12-30. Cambio documental a petición del usuario: añadido el pendiente en `README.md` (§Pendiente), `app/help/page.tsx` (lista «Qué llegará en la siguiente fase»), `.ai/plan.md` (backlog) y `.ai/decisions.md` (D28). Sin cambios de código de producción, API, BD ni dependencias.
+- Verificación del director: `git diff --stat` → solo `README.md`, `app/help/page.tsx` y `.ai/*.md`; `grep -n "exportación directa\|Exportar desde la FM-1" README.md app/help/page.tsx` → ambos presentes; `npm run typecheck` → exit 0.
+- Hallazgos: ninguno. Limitación: la función no está implementada (por indicación expresa de dejarla pendiente) y su verificación requerirá hardware FM-1 físico.
+- Estado: **aprobado**.
+
+## Ronda 35 — Vídeo en bucle en el hero de la homepage (D29)
+- Fecha: 2026-12-30. Encargo a `dev` (sesión `ses_d3759f69dffeeJl96eYxjXYoZQ`, plazo 15:45): `<video>` en bucle en `components/Hero.tsx` y CSS en `app/globals.css`. El director preparó el asset (primero desde YouTube y finalmente desde `videohero.mp4`, aportado por el usuario durante el bloque) y verificó en navegador real.
+- Diff auditado (`git diff --stat`): solo `components/Hero.tsx` (+36) y `app/globals.css` (+14) modificados; `public/hero/sloophub-intro.mp4` nuevo; `package.json`/`package-lock.json` intactos. Los demás cambios de `git status` (`.ai/*`, `README.md`, `app/help/page.tsx`, `docs/sloop-fm1-audit.md`, `videohero.mp4`, `.playwright-mcp/`, `:memory:/`) son preexistentes o ajenos al bloque.
+- Asset: `public/hero/sloophub-intro.mp4` generado desde `videohero.mp4` con `ffmpeg -i videohero.mp4 -c:v libx264 -profile:v high -pix_fmt yuv420p -crf 22 -preset slow -an -movflags +faststart ...`; `ffprobe`: H.264 High yuv420p 1280×720, 24 fps, 192 frames, 8,000 s, único stream de vídeo, 2 363 285 bytes, átomos `ftyp/moov/free/mdat`, SHA-256 `911b27ec…ffacb`; SSIM 0,9908 frente a `videohero.mp4` (5 075 746 bytes). La primera versión (descarga de YouTube formato 136, 1,8 MB, SHA-256 `55795074…f70b`) se descartó al aportar el usuario `videohero.mp4`.
+- Verificación del director:
+  - `npm test` → 95/95 pass, 0 fail (`TEST_EXIT=0`); `npm run typecheck` → exit 0; `DATABASE_URL='' npm run build` → exit 0 (`BUILD_EXIT=0`).
+  - Servidor local (`DATABASE_URL='' PORT=3138 npm start` con el PGlite existente): `/` → 200 con hero «Superstarman»; HTML SSR con `<video class="hero__video" muted="" loop="" playsInline="" autoPlay="" preload="auto" aria-hidden="true" tabindex="-1" disablePictureInPicture="">` y `hero/sloophub-intro.mp4`; `/hero/sloophub-intro.mp4` → 200, `Accept-Ranges: bytes`. Servidor detenido y puerto 3138 libre.
+  - Playwright real 1440×900: `muted=true, loop=true, autoplay=true, playsInline=true, paused=false, readyState=4, videoWidth=1280, videoHeight=720, duration=8, aria-hidden=true, controls=false, pointer-events:none, display:block, object-fit:cover`; `currentTime` avanzó de 0,28 a 7,98 y volvió a 1,48 en 9 s (`wrapped=true`) → el bucle funciona; rect 1302×420. `elementFromPoint` sobre título, botón play y like devuelve el propio control (el vídeo no bloquea la interacción); sobre la zona del vídeo devuelve `.hero__gradient`.
+  - Móvil 390×844: vídeo 342×214 activo, sin overflow horizontal (scrollWidth 375 con scrollbar de 15 px); capturas `.ai/screenshots/hero-video-desktop.png`, `-desktop-end.png`, `-mobile.png`, `-mobile-end.png`.
+  - `prefers-reduced-motion: reduce` emulado con Playwright: `display:none`, `paused=true`, `<img>` de portada visible; al volver a `no-preference` vuelve a `display:block` y `paused=false` (reanuda desde el media query). Captura `.ai/screenshots/hero-video-reduced-motion.png`. Navegador Playwright cerrado.
+- Hallazgos:
+  - **[MENOR — ACEPTADO]** El degradado inferior del hero (necesario para legibilidad de título/creador) atenúa el logotipo final del vídeo y, en móvil 390 px, el título «Superstarman» se superpone a la línea «MADE FOR THE SLOOP COMMUNITY» durante el cierre del vídeo. Es consecuencia de mantener la info de la canción destacada sobre el vídeo; no se cambia el diseño sin pedirlo el usuario.
+  - **[MENOR — ACEPTADO]** El bucle tiene un corte visible logo → rejilla oscura porque el vídeo original termina en el logotipo sin fundido; no se editó el contenido.
+  - **[OBSERVACIÓN]** `videohero.mp4` (5 075 746 bytes) queda en la raíz del repo, sin usar y sin trackear; no se tocó ni se añadió a `.gitignore`.
+  - **[NO VERIFICADO]** Reproducción en Safari/iOS y móviles reales, y comportamiento con políticas de autoplay muy restrictivas (fallback: se ve la portada). No desplegado a producción.
+- Estado: **aprobado**. Criterios de aceptación cumplidos en local; pendiente commit/despliegue si el usuario lo pide.
+
+## Ronda 36 — Hero solo con el vídeo, sin overlay (D30)
+- Fecha: 2026-12-30. Encargo a `dev` (misma sesión `ses_d3759f69dffeeJl96eYxjXYoZQ`, plazo 16:10): eliminar el overlay de la canción en `components/Hero.tsx`, quitar props/`featured` en `app/page.tsx` y borrar CSS muerto en `app/globals.css`. El póster `public/hero/sloophub-intro-poster.webp` (1280×720 WebP, 33 670 bytes, frame a 7,5 s con el logo) lo creó el director.
+- Diff auditado (`git diff --stat` sobre el bloque): `components/Hero.tsx`, `app/page.tsx` y `app/globals.css` (53 inserciones, 224 eliminaciones); sin cambios en `package.json`/`package-lock.json` ni en otros archivos. `git status` mantiene los cambios/untracked preexistentes ajenos al bloque.
+- Verificación del director:
+  - `npm test` → 95/95 pass, 0 fail (`TEST_EXIT=0`); `npm run typecheck` → exit 0; `DATABASE_URL='' npm run build` → exit 0 (`BUILD_EXIT=0`).
+  - `grep -n "\.hero" app/globals.css` → solo `.hero`, `.hero__media` (escritorio y móvil), `.hero__img`, `.hero__video` (y la regla de `prefers-reduced-motion`); 0 reglas del overlay. `grep -nE "hero__|DESTACADO" components/Hero.tsx app/page.tsx` → solo `hero__media`, `hero__img`, `hero__video`.
+  - Servidor local (`PORT=3000 npm start` con la BD de `.env.local`): `/` → 200 (31 055 bytes), `sloophub-intro.mp4` presente, 0 coincidencias de `hero__body|hero__title|DESTACADO|hero__badge|hero__genre|hero__kicker`, `aria-label="SloopHub Intro"` presente; `/hero/sloophub-intro-poster.webp` → 200, `Content-Type: image/webp`, 33 670 bytes.
+  - Playwright aislado 1440×900: `section.hero` sin texto (`innerText=""`) y 0 hijos de overlay; `aria-label="SloopHub Intro"`; vídeo `paused=false, muted=true, loop=true, readyState=4` (`currentTime` 0,83 en marcha), `object-fit: cover`, hero 1304×422; sin overflow horizontal (scrollWidth 1425 < 1440). Capturas `.ai/screenshots/hero-clean-desktop-mid.png` (frame con las 4 pistas a 4,2 s) y `hero-clean-desktop-end.png` (logotipo completo sin atenuar).
+  - Móvil 390×844: hero 343×215, sin overflow (scrollWidth 375); captura `hero-clean-mobile-end.png` con el logotipo y el lema legibles.
+  - `prefers-reduced-motion: reduce` emulado: `.hero__video` `display:none`, `paused=true`, `<img>` del póster visible (`/hero/sloophub-intro-poster.webp`); captura `hero-clean-reduced-motion.png`. Media query restaurada y navegador Playwright cerrado.
+  - Navegador real del usuario (Brave, pestaña 1938614910): recargada `http://localhost:3000/`; `heroText=""`, 0 nodos de overlay, `paused=false`, `t` 0,08 → 1,28, `muted=true`, `loop=true`. Servidor del puerto 3000 dejado en marcha para el usuario.
+- Hallazgos: ninguno. Limitaciones: no verificado en Safari/iOS ni móvil físico; no desplegado.
+- Estado: **aprobado**.
+
+## Ronda 37 — Encuadre vertical del vídeo del hero (D31)
+- Fecha: 2026-12-30. Cambio trivial hecho por el director en `app/globals.css`: `object-position: center 74%` en `.hero__img` y `.hero__video` (2 líneas), a petición del usuario.
+- Medición: en el póster 1280×720 el bloque logo+lema ocupa las filas 321–544 (centro 60,1 % de la altura); con el recorte anterior (50 %) en el hero 1304×422 el centro quedaba 75 px por debajo del centro y el lema a 23 px del borde inferior. Con 74 %: bloque en filas 198–424 dentro del hero (100–522), centro 311 = centro exacto del hero, margen inferior 98 px (medido con PIL sobre `.ai/screenshots/hero-centered-desktop-end.png`).
+- Verificado:
+  - `npm run typecheck` → 0; `DATABASE_URL='' npm run build` → 0; CSS compilado (`/_next/static/chunks/27fzkr_90jaxs.css`) contiene `object-position:center 74%` dos veces.
+  - Playwright 1440×900: `object-position` computada `50% 74%` en vídeo y póster, `paused=false`, `muted=true`, `loop=true`, hero 1304×422; capturas `.ai/screenshots/hero-centered-desktop-end.png`, `hero-centered-desktop-mid.png` (el frame animado de las 4 pistas también se ve bien encuadrado).
+  - Móvil 390×844: hero 343×215, sin overflow (scrollWidth 375); `hero-centered-mobile-end.png` sin cambios visuales (el recorte móvil es horizontal).
+  - Navegador real del usuario (Brave, pestaña 1938614910): recargado `http://localhost:3000/`, `object-position: 50% 74%`, `paused=false`, `t=1,07`, `heroText=""`. Servidor 3000 con el build nuevo en marcha.
+- Hallazgos: ninguno. En anchos intermedios (~1024 px) el bloque queda ~25 px bajo el centro (mejor que antes); no se añaden media queries para no complicar el CSS. No verificado en Safari/iOS ni móvil físico; no desplegado.
+- Estado: **aprobado**.

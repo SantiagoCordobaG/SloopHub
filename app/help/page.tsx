@@ -126,6 +126,10 @@ export default function HelpPage() {
             <li>Los <strong>me gusta interactivos</strong> por usuario (ahora los contadores son datos de la comunidad).</li>
             <li>Las <strong>listas personales</strong>, públicas o privadas, y «Tu biblioteca» personal.</li>
             <li>La <strong>recuperación de contraseña</strong> por email.</li>
+            <li>
+              La <strong>exportación directa desde la FM-1</strong>: conectar el dispositivo al navegador para armar
+              el <code>.sloopsong</code> y subirlo desde la propia página en un solo paso, sin descargar antes el archivo.
+            </li>
           </ul>
           <p>
             Mientras tanto, las listas que ves en <Link href="/library/lists">Tu biblioteca</Link> son las públicas de la

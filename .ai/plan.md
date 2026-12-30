@@ -690,3 +690,100 @@ Que SloopHub cargue, valide, extraiga metadatos y **reproduzca nativamente** arc
 6. `lib/queries.ts`: los listados no seleccionan `sections`, `tracks`, `description` ni `format_version`; `getSongBySlug` sigue devolviendo `sections`, `tracks`, `description`, `formatVersion`, `patternLength`, `creatorTotalLikes`, `creatorSongCount` y `publicLists` (tests existentes verdes).
 
 **Riesgos:** el TTL de 300 s puede mostrar datos cambiados fuera de la app hasta 5 min (las subidas por la app invalidan tag al instante); las rutas ISR de detalle pueden quedar obsoletas hasta 5 min si un cambio de perfil no propaga el tag (aceptable, se verifica); `loading.tsx` habilita prefetch parcial de las rutas `/library` y `/explore`, que es el objetivo.
+
+## Bloque 2026-12-30 (5) — Auditoría técnica y documentación de SLOOP FM1 2.8.5 para SloopHub
+
+**Objetivo:** crear una fuente de verdad técnica y verificable sobre SLOOP FM1 2.8.5 (límites del firmware, estructura de canciones, formato `.sloopsong`, MIDI del editor oficial, estándar MIDI recomendado, propuesta de conversor futuro y licencias), sin modificar la aplicación ni implementar el conversor.
+
+**Alcance:**
+- R1 Límites del firmware 2.8.5: pistas, motores, steps, polifonía, notas/step, batería, DIV, resolución, BPM, notas MIDI, velocity, duraciones/ties, swing/ratchet/nudge, transposición, parameter locks, presets/instrumentos, samples, memoria/almacenamiento y restricciones; separar almacenamiento, secuenciación y reproducción simultánea.
+- R2 Estructura de canciones: loop, secciones A–D, información independiente, modo Song, entradas de arreglo, repeticiones/duración, cambios entre secciones, sincronización, patrones de distinta longitud, duración máxima teórica y diferencias entre conceptos; diagramas Mermaid.
+- R3 Especificación `.sloopsong`: contenedor JSON/base64, cabecera, versiones, FUN6 binario little-endian, offsets/tamaños, campos obligatorios/opcionales, pasos/notas/instrumentos/batería/samples, secciones/orden, checksums, serialización/deserialización, funciones exactas y validación; tablas y ejemplos.
+- R4 Importación/exportación MIDI del editor oficial: formatos, Type 0/1/2, pistas/canales, GM, eventos, BPM/tempo, métrica, PPQ, cuantización, ticks→steps, redondeo, solapes, ties, polifonía, descartes, >64 steps, batería GM, velocity, patrón existente, exportación, pérdidas y funciones exactas.
+- R5 Estándar MIDI recomendado para SloopHub (restricciones obligatorias vs recomendaciones) con condiciones de adaptación, pérdida e imposibilidad.
+- R7 Propuesta técnica del futuro conversor MIDI → `.sloopsong` (15 pasos), reutilización del editor oficial, lógica nueva y riesgos; sin implementarlo.
+- R8 Licencias de firmware, editor, motor/WASM, presets, samples, dependencias y assets; reutilización, obligaciones, compatibilidad con GPL-3.0-only de SloopHub y SaaS.
+
+**Fuera de alcance:**
+- No modificar interfaz, reproductor, base de datos, arquitectura, dependencias de producción ni firmware original; no implementar el conversor; no desplegar ni hacer commit; no exponer credenciales ni variables de entorno. Sin cambios de código de producción.
+
+**Criterios de aceptación ejecutables:**
+1. `test -f docs/sloop-fm1-audit.md` y el documento contiene las secciones 1, 2, 3, 4, 5, 7 y 8 (grep de encabezados) con tablas, referencias a archivo/función y diagramas Mermaid.
+2. `grep -n 'sloop-fm1-audit' docs/sloop-fm1-audit.md` (autorreferencia/índice) y `grep -c '```mermaid' docs/sloop-fm1-audit.md` ≥ 3.
+3. `git status --short` solo muestra `docs/sloop-fm1-audit.md` y los `.ai/*.md` editados (más los untracked preexistentes ajenos); `git diff --stat` sin cambios en `app/ components/ context/ lib/ public/ supabase/` ni en `docs/sloop-integration.md`.
+4. `npm test` → 0 fallos; `npm run typecheck` → exit 0 (sin cambios de código; comprueba que no se rompió nada).
+5. Evidencia de análisis: script temporal `/tmp/opencode/smf-audit.cjs` ejecutado con Node sobre `SMF`/`ROLL` extraídos de `web/editor.html` @ bac9c05 y `techno01.sloopsong` inspeccionado; resultados incorporados en el documento.
+6. Sin secretos: `grep -nEi 'password|secret|token|DATABASE_URL|R2_ACCESS|TURNSTILE_SECRET' docs/sloop-fm1-audit.md` sin valores reales (solo nombres genéricos si aparecen).
+
+**Archivos previsiblemente afectados:**
+- `docs/sloop-fm1-audit.md` (nuevo), `.ai/plan.md`, `.ai/decisions.md`, `.ai/review.md`.
+
+**Riesgos:**
+- Fuente oficial fijada a un clon local de `isod89/sloop-fm1` tag `v2.8.5` (commit `bac9c05`); no se verificaron releases por red ni hardware real.
+- El script temporal `/tmp/opencode/smf-audit.cjs` no queda en el repo; el documento cita sus resultados.
+- Posibles diferencias futuras si el firmware cambia; el documento fija versión/commit.
+- Hallazgos de licencias (p. ej. iconos HPL 1.0 de SloopHub) son observaciones documentales, no asesoría legal.
+
+## Pendientes declarados (backlog) — 2026-12-30
+
+- **Exportación directa FM-1 → `/upload` (D28):** conectar la FM-1 al navegador (protocolo de backup por USB del firmware 2.8.5, `BK_LIST/GET`, objetos 0 y 2–5 y `order` del objeto 1), construir el `.sloopsong` en cliente y subirlo desde la propia página en un solo paso, sin descargar el archivo y volver a seleccionarlo. **Estado:** pendiente; no implementado en este bloque. Requiere hardware FM-1 físico para verificar. Referencia: `docs/sloop-fm1-audit.md` §3.6. Anotado también en `README.md` y `/help`.
+
+## Bloque 2026-12-30 (6) — Vídeo en bucle en el hero de la homepage (D29)
+
+**Objetivo:** sustituir la portada estática del hero de la homepage por el vídeo «SloopHub Intro» (`https://youtu.be/Z-14n1dynnc`) autoalojado y reproducido en bucle, sin romper la información de la canción destacada ni la accesibilidad.
+
+**Alcance:**
+- R1 Asset: `public/hero/sloophub-intro.mp4`, codificado por el director con `ffmpeg -i videohero.mp4 -c:v libx264 -profile:v high -pix_fmt yuv420p -crf 22 -preset slow -an -movflags +faststart public/hero/sloophub-intro.mp4` a partir del archivo aportado por el usuario `videohero.mp4` (raíz del repo; 1280×720 H.264 3,9 Mbps + AAC, 5 075 746 bytes): H.264 High yuv420p, 1280×720, 24 fps, 192 frames, 8,000 s, sin pista de audio, 2 363 285 bytes, `moov` antes de `mdat`, SHA-256 `911b27eca36a0949218539b14d6fc8f629ee76965546f4cf724490d7f29ffacb`, SSIM 0,9908 frente al original. Origen del contenido: «SloopHub Intro», canal Santiago Córdoba (obra del autor del proyecto; el usuario aprobó el autoalojamiento). Nota: primero se usó una descarga de YouTube (yt-dlp formato 136, 1,8 MB, SHA-256 `55795074…f70b`), descartada al aportar el usuario `videohero.mp4` (D29).
+- R2 `components/Hero.tsx`: mantener `<img className="hero__img">` con la portada como capa base/fallback (reduced-motion, error o carga lenta) y añadir encima `<video className="hero__video">` decorativo (`aria-hidden="true"`, sin controles, sin audio, `muted`, `loop`, `playsInline`, `preload="auto"`, `tabIndex={-1}`, `disablePictureInPicture`) con `/hero/sloophub-intro.mp4`. Asegurar arranque fiable del autoplay tras hidratación (ref + `useEffect`: `muted = true`, `play().catch(() => {})`, pausa si `prefers-reduced-motion: reduce`, reanudar/pausar si cambia la preferencia, `pause()` al desmontar). No debe quedar controles, sonido ni PiP.
+- R3 `app/globals.css`: `.hero__video` con el mismo encuadre que `.hero__img` (`position:absolute; inset:0; width/height:100%; object-fit:cover; display:block; pointer-events:none`) y `display:none` en `@media (prefers-reduced-motion: reduce)` para mostrar la portada. No tocar el resto de estilos del hero salvo que la verificación visual lo exija.
+- R4 Mantener intactos badges, género, kicker, título, creador, likes, `PlayButton`, progreso y textos accesibles. Solo se cambia la capa de media del hero (usado únicamente en `/`).
+- R5 Documentación: registrar D29 en `.ai/decisions.md` y la auditoría en `.ai/review.md` (lo hace el director).
+
+**Fuera de alcance:**
+- No tocar `app/page.tsx`, reproductor, API, BD, dependencias, `next.config.ts`, retención/copyright de YouTube (no se conserva descarga aparte en el repo), ni añadir iframes/cookies de terceros. No commit, push ni despliegue.
+- No recortar, reencodear con pérdida ni editar el vídeo (se conserva el original 720p remuxado).
+
+**Criterios de aceptación:**
+1. `ls -l public/hero/sloophub-intro.mp4` → existe (2 363 285 bytes); `ffprobe -v error -show_entries format=duration:stream=codec_type,codec_name,width,height,nb_frames -of default=nw=1 public/hero/sloophub-intro.mp4` → solo un stream `video` `h264` 1280×720, 192 frames, duración 8.000000.
+2. `grep -n "hero__video" components/Hero.tsx app/globals.css` → presentes en ambos; `grep -nE "autoPlay|loop|muted|playsInline|aria-hidden" components/Hero.tsx` → atributos/efecto presentes; `grep -n "prefers-reduced-motion" app/globals.css` → incluye la regla que oculta `.hero__video`.
+3. `npm test` → 0 fallos; `npm run typecheck` → exit 0; `DATABASE_URL='' npm run build` → exit 0.
+4. Humo local (`PORT=3137 npm start` con el PGlite existente): `curl -s localhost:3137/ | grep -c "hero/sloophub-intro.mp4"` ≥ 1; `curl -sI localhost:3137/hero/sloophub-intro.mp4` → `200` + `content-type: video/mp4`; parar el servidor y dejar el puerto libre.
+5. `git diff --stat` → solo `components/Hero.tsx` y `app/globals.css` modificados + `public/hero/sloophub-intro.mp4` nuevo (y `.ai/*` del director); `git diff package.json package-lock.json` vacío.
+6. Verificación visual (director, Playwright): en `/` escritorio 1440×900 y móvil 390×844 el hero muestra el vídeo reproduciéndose en bucle (currentTime avanza y `loop`/`muted`/`paused=false`), la portada queda debajo como fallback, el título/creador/play siguen legibles y clicables, y con `prefers-reduced-motion: reduce` el `<video>` está oculto y se ve la portada.
+
+**Archivos previsiblemente afectados:**
+- `components/Hero.tsx`, `app/globals.css`, `public/hero/sloophub-intro.mp4` (nuevo), `.ai/plan.md`, `.ai/decisions.md`, `.ai/review.md`.
+
+**Riesgos:**
+- El bucle no es perfecto: el vídeo termina en el logo SloopHub y reinicia en la rejilla oscura (corte intencional del original; no se edita).
+- El degradado inferior del hero y la info superpuesta pueden atenuar/tapar parte del logotipo final del vídeo; se revisará en la captura y solo se ajustará si es necesario.
+- En navegadores con ahorro de datos o sin autoplay permitido se verá la portada de la canción (fallback), no un hueco roto.
+
+## Bloque 2026-12-30 (7) — Hero solo con el vídeo, sin overlay de la canción (D30)
+
+**Objetivo:** dejar el hero de la homepage como un banner de vídeo en bucle limpio, quitando todo el overlay de la canción destacada (duración, género, «DESTACADO», título, creador/BPM, corazón/likes, botón play, barra de progreso y degradado).
+
+**Alcance:**
+- R1 `components/Hero.tsx`: eliminar del JSX y de los imports todo el overlay de la canción (`hero__gradient`, `hero__badge`, `hero__genre`, `hero__kicker`, `hero__body`, `hero__info`, `hero__title`, `hero__creator`, `hero__actions`, `hero__like`, `hero__progress`) y las dependencias `song`, `queue`, `usePlayer`, `Link`, `formatCount`, `formatTime`, `genreColor`, `HeartIcon`, `PlayButton`. `Hero` pasa a no recibir props. Mantener: `<section className="hero" aria-label="SloopHub Intro">` (sin `aria-labelledby="hero-title"`), `<div className="hero__media">`, `<img className="hero__img" src="/hero/sloophub-intro-poster.webp" alt="SloopHub — Made for the Sloop community" />` como capa base/fallback, `<video className="hero__video" ...>` con `<source src="/hero/sloophub-intro.mp4" type="video/mp4">` y los mismos atributos (`muted loop playsInline autoPlay preload="auto" aria-hidden="true" tabIndex={-1} disablePictureInPicture`) y el mismo `useEffect` de sincronización con `prefers-reduced-motion`.
+- R2 `app/page.tsx`: renderizar `<Hero />` sin props (siempre, independiente de la BD) y eliminar la variable `featured` que deja de usarse; no tocar el resto de secciones.
+- R3 `app/globals.css`: eliminar las reglas muertas del overlay del hero en escritorio (`.hero__gradient`, `.hero__badge`, `.hero__genre`, `.hero__kicker`, `.hero__body`, `.hero__info`, `.hero__title`, `.hero__title a`, `.hero__title a:hover`, `.hero__creator`, `.hero__creator a`, `.hero__creator a:hover`, `.hero__actions`, `.hero__like`, `.hero__like:hover`, `.hero__like.is-liked`, `.hero__progress`, `.hero__progress span`), sus variantes del `@media` móvil (`.hero__body`, `.hero__title`, `.hero__creator`, `.hero__actions`, `.hero__like`, `.hero__kicker`, `.hero__badge`, `.hero__genre`) y `.hero__like--static`. Mantener `.hero`, `.hero__media` (escritorio y móvil), `.hero__img`, `.hero__video` y la regla de `prefers-reduced-motion` que oculta el vídeo. No tocar ninguna otra regla CSS.
+- R4 Asset ya creado por el director: `public/hero/sloophub-intro-poster.webp` (frame a 7,5 s, 1280×720 WebP, 33 670 bytes). No tocar `public/hero/sloophub-intro.mp4` ni `videohero.mp4`.
+
+**Fuera de alcance:**
+- No tocar otras páginas, componentes, API, BD, dependencias, `next.config.ts` ni el resto de estilos de la homepage. No cambiar el encuadre del hero (16/7, max-height 420 en escritorio; 16/10, max-height 300, min-height 200 en móvil) ni las reglas de `.hero__video`. No commit, push ni despliegue.
+
+**Criterios de aceptación:**
+1. `grep -nE "DESTACADO|hero__title|hero__badge|hero__genre|hero__kicker|hero__body|hero__actions|hero__progress|hero__gradient|PlayButton|usePlayer|formatTime|formatCount|genreColor|HeartIcon" components/Hero.tsx` → 0 coincidencias.
+2. `grep -nE "hero__(gradient|badge|genre|kicker|body|info|title|creator|actions|like|progress)" app/globals.css components/Hero.tsx app/page.tsx` → 0 coincidencias.
+3. `grep -n "Hero\|featured" app/page.tsx` → `<Hero />` y `import Hero...`, sin `featured`.
+4. `grep -n "hero__video\|hero__img\|sloophub-intro-poster\|sloophub-intro.mp4\|prefers-reduced-motion" components/Hero.tsx app/globals.css` → presentes (y `aria-label="SloopHub Intro"` en Hero).
+5. `npm test` → 0 fallos; `npm run typecheck` → exit 0; `DATABASE_URL='' npm run build` → exit 0.
+6. Humo local con `PORT=3137 npm start` (BD de `.env.local`; la PGlite local está vacía y no importa porque Hero ya no depende de datos): `curl -s localhost:3137/ | grep -c "sloophub-intro.mp4"` ≥ 1; `curl -s localhost:3137/ | grep -cE "hero__body|hero__title|DESTACADO"` = 0; `curl -sI localhost:3137/hero/sloophub-intro-poster.webp` → 200 + `content-type: image/webp`; parar el servidor y dejar el puerto 3137 libre. No ejecutar `db:reset`.
+7. `git diff --stat` → solo `components/Hero.tsx`, `app/page.tsx` y `app/globals.css` modificados (más `public/hero/sloophub-intro-poster.webp` nuevo y `.ai/*` del director); `git diff package.json package-lock.json` vacío.
+
+**Archivos previsiblemente afectados:**
+- `components/Hero.tsx`, `app/page.tsx`, `app/globals.css`, `public/hero/sloophub-intro-poster.webp` (nuevo), `.ai/plan.md`, `.ai/decisions.md`, `.ai/review.md`.
+
+**Riesgos:**
+- El título «Superstarman» sigue apareciendo en la sección Tendencias de la homepage, pero ya no en el hero.
+- Al no haber overlay, el vídeo se ve sin atenuación; el fallback estático (poster) muestra el logotipo final.

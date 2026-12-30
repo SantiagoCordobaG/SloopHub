@@ -326,6 +326,9 @@ data/                      PGlite y subidas locales en desarrollo (ignorado por 
 
 ## Pendiente (fases siguientes)
 
+- **Exportar desde la FM-1 y subir en un solo paso:** conectar la FM-1 al navegador (protocolo de backup
+  por USB, como el editor oficial) para leer el loop, las secciones y el orden, armar el `.sloopsong`
+  en `/upload` y subirlo directamente, sin descargar el archivo y volver a seleccionarlo.
 - Me gusta interactivos y listas personales; «Tu biblioteca» personal; editar/eliminar canciones.
 - Supabase Auth y RLS de escritura con roles `anon`/`authenticated` (hoy la auth es propia y las
   mutaciones pasan por rutas server-side).
