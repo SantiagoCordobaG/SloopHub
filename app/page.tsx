@@ -14,12 +14,11 @@ export const metadata: Metadata = {
 
 export default async function HomePage() {
   const data = await getCachedExplore();
-  const featured = data.trending[0] ?? data.newest[0];
 
   return (
     <div className="page page--home">
       <h1 className="sr-only">SloopHub — Inicio</h1>
-      {featured && <Hero song={featured} queue={data.trending} />}
+      <Hero />
 
       <section className="home-section" aria-labelledby="home-trending">
         <SectionTitle title="Tendencias" href="/library?browse=trending" id="home-trending" />
