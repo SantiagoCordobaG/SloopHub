@@ -401,3 +401,11 @@
   - **[MENOR — ACEPTADO]** Las rutas ISR de detalle cachean el 404 hasta 300 s (`x-nextjs-cache: HIT` observado en slugs inexistentes). Un `/u/<username>` visitado antes de registrarse, o una lista privada que luego se publique, podría seguir dando 404 hasta 5 min. Impacto bajo; el TTL lo resuelve.
   - **[NO VERIFICADO]** No se probó en navegador real que el esqueleto aparece al instante al pulsar LIBRARY/EXPLORE (solo build y HTTP local), ni la invalidación del full-route cache ISR por `revalidateTag` en Vercel producción; queda el respaldo del TTL de 300 s. No desplegado.
 - Estado: **aprobado en código y build local**; pendiente verificación visual/producción tras desplegar.
+
+## Ronda 32 — Despliegue a producción de D25 (commit `dc0ca0d`)
+- Fecha: 2026-12-30. Push a `origin/master` con SSH (`sloophub_ed25519`): `f4ae427..dc0ca0d`; Vercel deployment `dpl_FEbmHExLtaKiyUFHStbhdy7EW1xn` (`dc0ca0d1c25f2b6b3db9e57df70ba8d795aac5d0`) → **READY**. Sin migraciones ni cambios de entorno.
+- Verificación en `https://sloop-hub.vercel.app` (director):
+  - `curl`: `/` 200; `/library` 200; `/explore` 200; `/library/lists` 200; `/song/techno01-2` 200; `/u/chanti` 200; `/help` 200. `/song/techno01-2` sirve `x-nextjs-prerender: 1`, `x-nextjs-stale-time: 300`, `x-vercel-cache: HIT`, `cache-control: public, max-age=0, must-revalidate`.
+  - HTML de `/library` contiene «Cargando biblioteca» y `/explore` contiene «Cargando explorar» (fallbacks de `loading.tsx` incluidos para prefetch).
+  - Playwright real contra producción (1440×900): clic en EXPLORE → esqueleto `[role="status"]` visible y luego `h1` «Explorar» en 181 ms; clic en LIBRARY → esqueleto visible y luego `h1` «Biblioteca de canciones» en 83 ms; **0 errores de consola**.
+- Estado: **desplegado y verificado en producción**.
