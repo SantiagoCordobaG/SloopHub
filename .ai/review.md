@@ -473,3 +473,15 @@
   - Navegador real del usuario (Brave, pestaña 1938614910): recargado `http://localhost:3000/`, `object-position: 50% 74%`, `paused=false`, `t=1,07`, `heroText=""`. Servidor 3000 con el build nuevo en marcha.
 - Hallazgos: ninguno. En anchos intermedios (~1024 px) el bloque queda ~25 px bajo el centro (mejor que antes); no se añaden media queries para no complicar el CSS. No verificado en Safari/iOS ni móvil físico; no desplegado.
 - Estado: **aprobado**.
+
+## Ronda 38 — Despliegue a producción del hero con vídeo (D32)
+- Fecha: 2026-12-30. A petición del usuario («despliega»). Commits `df7a390` (`feat(hero): loop SloopHub Intro video-only in homepage hero`: `components/Hero.tsx`, `app/page.tsx`, `app/globals.css`, `public/hero/*`, capturas `.ai/screenshots/hero-*.png`) y `8c714cc` (`docs: SLOOP FM1 2.8.5 audit, pending direct FM-1 export and hero decisions`: `docs/sloop-fm1-audit.md`, `README.md`, `app/help/page.tsx`, `.ai/*`). Push SSH `050cd69..8c714cc`. Antes: `npm test` 95/95, `typecheck` 0, `build` 0.
+- Vercel: deployment de producción `dpl_AoMwL3F4Dnf9rb99xsgw8T8vmh68` (commit `8c714cc`) → **READY** (creado 1798664926678, listo 1798664948643, ~22 s), alias `sloop-hub.vercel.app`. Sin migraciones ni cambios de entorno.
+- Verificación en producción (`https://sloop-hub.vercel.app`):
+  - `curl /` → 200 (31 355 bytes), 1 ref a `sloophub-intro.mp4`, 1 a `sloophub-intro-poster.webp`, 0 coincidencias de `hero__body|hero__title|DESTACADO|hero__badge|hero__genre|hero__kicker|hero__gradient`, `aria-label="SloopHub Intro"` presente.
+  - CSS `/_next/static/immutable/chunks/1xszt5a3sm-91.css` → 2× `object-position:center 74%`.
+  - `curl -I /hero/sloophub-intro.mp4` → 200, `content-type: video/mp4`, `content-length: 2363285`; póster → 200, `image/webp`, 33 670.
+  - Playwright 1440×900 contra producción: `hasVideo=true, paused=false, muted=true, loop=true, readyState=4, videoWidth=1280, videoHeight=720, heroText="", overlayKids=0, object-position: 50% 74%` en vídeo y póster, `currentTime` 2,06 → 3,26; sin overflow (scrollWidth 1425 < 1440). Captura `.playwright-mcp/prod-hero.png` (untracked).
+  - `get_runtime_errors` (proyecto `prj_1kW1WI3AhnFHX7GBzC70bDTCr9pS`, últimos 15 min) → «No runtime errors found».
+- Pendiente/observaciones: `videohero.mp4`, `.playwright-mcp/` y `:memory:/` no se commitearon (quedan untracked). El push de este registro `.ai` genera otro deployment del mismo código. No verificado en Safari/iOS ni móvil físico.
+- Estado: **desplegado y verificado en producción**.
