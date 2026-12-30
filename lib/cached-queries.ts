@@ -1,5 +1,5 @@
 /**
- * Consultas públicas cacheadas con `unstable_cache` (60 s, tag `catalog`).
+ * Consultas públicas cacheadas con `unstable_cache` (300 s, tag `catalog`).
  * La conexión se abre dentro de la función cacheada y solo se devuelven
  * datos serializables. Tras subir una canción, `POST /api/songs` llama a
  * `revalidateTag('catalog', { expire: 0 })`.
@@ -28,7 +28,7 @@ import type {
 } from './types';
 
 export const CATALOG_TAG = 'catalog';
-const REVALIDATE_SECONDS = 60;
+const REVALIDATE_SECONDS = 300;
 const CACHE_OPTIONS: { revalidate: number; tags: string[] } = {
   revalidate: REVALIDATE_SECONDS,
   tags: [CATALOG_TAG],

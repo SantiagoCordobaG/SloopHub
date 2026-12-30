@@ -660,3 +660,33 @@ Que SloopHub cargue, valide, extraiga metadatos y **reproduzca nativamente** arc
 2. `grep -rn "audio_url\|idx_songs_audio" lib app components context tests README.md` → solo la migración histórica `0001` y la nueva `0004` (en `supabase/migrations`).
 3. Migración 0004 aplicada en PGlite de tests (`migrate` la ejecuta) y en Supabase producción; `list_migrations` la registra; `list_tables` de `songs` sin `audio_url`.
 4. E2E en copia aislada con ≥2 canciones (PGlite sembrado): reproducir A en `/library`; entrar en la ficha de B → A sigue sonando, `PlayerBar` visible con A y sin `<audio>`; pulsar Play en B → cambia a B y suena B, `PlayerBar` se oculta; volver a A → B sigue sonando en la barra.
+
+## Bloque 2026-12-30 (4) — Navegación instantánea y ahorro de cuota (loading.tsx + caché + consultas)
+
+**Objetivo:** que LIBRARY y EXPLORE respondan visualmente al instante al pulsar, y reducir invocaciones de Vercel/egreso de Supabase y R2 para alargar los planes gratuitos, sin romper el build sin base de datos ni la frescura tras subir una canción.
+
+**Alcance:**
+- R1 `loading.tsx` con esqueletos coherentes con la UI existente (clases `.skeleton*`, `CardSkeleton`, `.library-layout`, etc.):
+  - `app/library/loading.tsx`: sidebar de filtros (solo escritorio), breadcrumb/toolbar y grid de 12 `CardSkeleton`.
+  - `app/explore/loading.tsx`: breadcrumb/título/lead y secciones de tendencias y novedades con 6 `CardSkeleton` cada una, más placeholders de géneros y creadores.
+  - `app/library/lists/loading.tsx` y `app/library/lists/[id]/loading.tsx`: esqueletos propios para que las rutas hijas de `/library` no hereden el esquema de filtros de la biblioteca.
+  - Sin `app/loading.tsx` raíz (evita prefetch masivo de todas las fichas de canción; ahorra invocaciones).
+  - Marcado accesible (`role="status"`/texto `sr-only` «Cargando…»), sin `'use client'` innecesario.
+- R2 Caché de datos (`lib/cached-queries.ts`): subir `REVALIDATE_SECONDS` de 60 a 300 s manteniendo tag `catalog` y la invalidación inmediata `revalidateTag(CATALOG_TAG, { expire: 0 })` en `POST /api/songs`; actualizar comentario.
+- R3 Consultas (`lib/queries.ts`):
+  - Separar `SONG_SUMMARY_SELECT` (solo columnas que usa `SongSummary`: id, slug, title, genre, tags, bpm, musical_key, duration_sec, firmware, cover_url, created_at, creador y likes) de `SONG_DETAIL_SELECT` (añade description, format_version, sections, tracks, pattern_length). Listados, explore, perfil, listas y relacionadas usan solo el summary; la ficha usa el detail. No seleccionar `file_url` si ningún consumidor lo usa.
+  - En `listSongs` y `getExplore`, lanzar sus consultas independientes con `Promise.all` (lecturas en paralelo; compatible con `max_pipeline: 1` según D17), conservando exactamente la forma y el orden de los resultados.
+- R4 ISR bajo demanda en rutas de detalle (`app/song/[slug]/page.tsx`, `app/u/[username]/page.tsx`, `app/library/lists/[id]/page.tsx`): sustituir `dynamic = 'force-dynamic'` por `revalidate = 300` + `generateStaticParams()` que devuelve `[]`, para que no se consulte la BD en `next build` y las páginas se generen y cacheen en la primera visita (ISR on-demand). No tocar `/`, `/explore`, `/library`, `/library/lists` (siguen dinámicas: `/` y `/explore` no pueden prerenderizarse en build sin tocar BD; `/library` depende de `searchParams`).
+- R5 Pruebas/verificación: `npm test`, `npm run typecheck`, `npm run build` con `DATABASE_URL=''` (sin tocar BD en build). Añadir/ajustar pruebas solo si aportan regresión real; los tests de `queries.test.ts` ya cubren las formas de `listSongs`, `getExplore`, `getSongBySlug`, `getProfile` y listas.
+
+**Fuera de alcance:** no tocar autenticación, subida, reproductor SLOOP, almacenamiento, migraciones, dependencias ni configuración de Vercel/Cloudflare/Supabase; no commit/push/deploy; no habilitar `cacheComponents`; no convertir `/library` a cliente.
+
+**Criterios de aceptación:**
+1. `npm test` → 0 fallos; `npm run typecheck` → exit 0.
+2. `DATABASE_URL='' npm run build` → exit 0; el resumen de rutas no muestra prerender de datos de BD y las rutas de detalle quedan ISR on-demand.
+3. `grep -rn "force-dynamic" app` → solo en `/`, `/explore`, `/library`, `/library/lists`, APIs y las rutas que ya lo requerían; ninguno de los 3 detalles (`song/[slug]`, `u/[username]`, `library/lists/[id]`) lo conserva; cada uno declara `revalidate = 300` y `generateStaticParams` → `[]`.
+4. `ls app/library/loading.tsx app/explore/loading.tsx app/library/lists/loading.tsx 'app/library/lists/[id]/loading.tsx'` → existen; `test ! -f app/loading.tsx`.
+5. `grep -n "REVALIDATE_SECONDS" lib/cached-queries.ts` → 300; `revalidateTag(CATALOG_TAG, { expire: 0 })` sigue en `app/api/songs/route.ts`.
+6. `lib/queries.ts`: los listados no seleccionan `sections`, `tracks`, `description` ni `format_version`; `getSongBySlug` sigue devolviendo `sections`, `tracks`, `description`, `formatVersion`, `patternLength`, `creatorTotalLikes`, `creatorSongCount` y `publicLists` (tests existentes verdes).
+
+**Riesgos:** el TTL de 300 s puede mostrar datos cambiados fuera de la app hasta 5 min (las subidas por la app invalidan tag al instante); las rutas ISR de detalle pueden quedar obsoletas hasta 5 min si un cambio de perfil no propaga el tag (aceptable, se verifica); `loading.tsx` habilita prefetch parcial de las rutas `/library` y `/explore`, que es el objetivo.

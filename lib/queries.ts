@@ -17,28 +17,30 @@ import type {
   SongSummary,
 } from './types';
 
-interface SongRow {
+interface SongSummaryRow {
   id: string;
   slug: string;
   title: string;
   genre: string;
-  description: string;
   tags: unknown;
   bpm: number;
   musical_key: string;
   duration_sec: number;
   firmware: string;
-  format_version: number;
-  sections: unknown;
-  tracks: unknown;
-  pattern_length: number;
-  file_url: string;
   cover_url: string | null;
   created_at: Date | string;
   username: string;
   display_name: string;
   avatar_seed: string;
   likes: number;
+}
+
+interface SongDetailRow extends SongSummaryRow {
+  description: string;
+  format_version: number;
+  sections: unknown;
+  tracks: unknown;
+  pattern_length: number;
 }
 
 interface ListRow {
@@ -55,10 +57,21 @@ interface ListRow {
   covers: unknown;
 }
 
-const SONG_SELECT = `
+/** Columnas que necesita `SongSummary` (listados, explore, perfil, listas y relacionadas). */
+const SONG_SUMMARY_SELECT = `
+  SELECT s.id::text AS id, s.slug, s.title, s.genre, s.tags, s.bpm,
+         s.musical_key, s.duration_sec, s.firmware, s.cover_url, s.created_at,
+         p.username, p.display_name, p.avatar_seed,
+         (SELECT COUNT(*)::int FROM public.likes l WHERE l.song_id = s.id) AS likes
+  FROM public.songs s
+  JOIN public.profiles p ON p.id = s.creator_id
+`;
+
+/** Columnas adicionales para la ficha completa (`SongDetail`). */
+const SONG_DETAIL_SELECT = `
   SELECT s.id::text AS id, s.slug, s.title, s.genre, s.description, s.tags, s.bpm,
          s.musical_key, s.duration_sec, s.firmware, s.format_version, s.sections,
-         s.tracks, s.pattern_length, s.file_url, s.cover_url, s.created_at,
+         s.tracks, s.pattern_length, s.cover_url, s.created_at,
          p.username, p.display_name, p.avatar_seed,
          (SELECT COUNT(*)::int FROM public.likes l WHERE l.song_id = s.id) AS likes
   FROM public.songs s
@@ -115,7 +128,7 @@ function asJsonArray<T>(value: unknown): T[] {
   return [];
 }
 
-function toSongSummary(row: SongRow): SongSummary {
+function toSongSummary(row: SongSummaryRow): SongSummary {
   return {
     id: row.id,
     slug: row.slug,
@@ -202,24 +215,22 @@ export async function listSongs(db: Db, filters: SongFilters = {}): Promise<Song
 
   const limitParam = where.params.length + 1;
   const offsetParam = where.params.length + 2;
-  const rows = await db.query<SongRow>(
-    `${SONG_SELECT} ${where.sql} ${order} LIMIT $${limitParam} OFFSET $${offsetParam}`,
-    [...where.params, limit, offset],
-  );
-  const countRow = await db.one<{ c: number }>(
-    `SELECT COUNT(*)::int AS c
-     FROM public.songs s
-     JOIN public.profiles p ON p.id = s.creator_id
-     ${where.sql}`,
-    where.params,
-  );
-
-  const genreRows = await db.query<{ genre: string }>(
-    'SELECT DISTINCT genre FROM public.songs ORDER BY genre ASC',
-  );
-  const firmwareRows = await db.query<{ firmware: string }>(
-    'SELECT DISTINCT firmware FROM public.songs ORDER BY firmware ASC',
-  );
+  // Consultas independientes en paralelo (compatible con max_pipeline: 1, D17).
+  const [rows, countRow, genreRows, firmwareRows] = await Promise.all([
+    db.query<SongSummaryRow>(
+      `${SONG_SUMMARY_SELECT} ${where.sql} ${order} LIMIT $${limitParam} OFFSET $${offsetParam}`,
+      [...where.params, limit, offset],
+    ),
+    db.one<{ c: number }>(
+      `SELECT COUNT(*)::int AS c
+       FROM public.songs s
+       JOIN public.profiles p ON p.id = s.creator_id
+       ${where.sql}`,
+      where.params,
+    ),
+    db.query<{ genre: string }>('SELECT DISTINCT genre FROM public.songs ORDER BY genre ASC'),
+    db.query<{ firmware: string }>('SELECT DISTINCT firmware FROM public.songs ORDER BY firmware ASC'),
+  ]);
 
   return {
     items: rows.map(toSongSummary),
@@ -233,31 +244,33 @@ export async function getSongBySlug(
   db: Db,
   slug: string,
 ): Promise<{ song: SongDetail; related: SongSummary[] } | null> {
-  const row = await db.one<SongRow>(`${SONG_SELECT} WHERE s.slug = $1`, [slug]);
+  const row = await db.one<SongDetailRow>(`${SONG_DETAIL_SELECT} WHERE s.slug = $1`, [slug]);
   if (!row) return null;
 
-  const creatorStats = await db.one<{ song_count: number; total_likes: number }>(
-    `SELECT COUNT(*)::int AS song_count,
-            COALESCE(SUM((SELECT COUNT(*) FROM public.likes l WHERE l.song_id = s2.id)), 0)::int AS total_likes
-     FROM public.songs s2
-     WHERE s2.creator_id = (
-       SELECT creator_id FROM public.songs WHERE slug = $1
-     )`,
-    [slug],
-  );
-  const publicLists = await db.query<{ id: string; name: string }>(
-    `SELECT l.id::text AS id, l.name
-     FROM public.lists l
-     JOIN public.list_songs ls ON ls.list_id = l.id
-     WHERE ls.song_id = $1 AND l.is_public = true
-     ORDER BY l.name ASC, l.id ASC`,
-    [row.id],
-  );
-  const relatedRows = await db.query<SongRow>(
-    `${SONG_SELECT} WHERE s.genre = $1 AND s.id <> $2
-     ORDER BY likes DESC, s.created_at DESC, s.id DESC LIMIT 4`,
-    [row.genre, row.id],
-  );
+  const [creatorStats, publicLists, relatedRows] = await Promise.all([
+    db.one<{ song_count: number; total_likes: number }>(
+      `SELECT COUNT(*)::int AS song_count,
+              COALESCE(SUM((SELECT COUNT(*) FROM public.likes l WHERE l.song_id = s2.id)), 0)::int AS total_likes
+       FROM public.songs s2
+       WHERE s2.creator_id = (
+         SELECT creator_id FROM public.songs WHERE slug = $1
+       )`,
+      [slug],
+    ),
+    db.query<{ id: string; name: string }>(
+      `SELECT l.id::text AS id, l.name
+       FROM public.lists l
+       JOIN public.list_songs ls ON ls.list_id = l.id
+       WHERE ls.song_id = $1 AND l.is_public = true
+       ORDER BY l.name ASC, l.id ASC`,
+      [row.id],
+    ),
+    db.query<SongSummaryRow>(
+      `${SONG_SUMMARY_SELECT} WHERE s.genre = $1 AND s.id <> $2
+       ORDER BY likes DESC, s.created_at DESC, s.id DESC LIMIT 4`,
+      [row.genre, row.id],
+    ),
+  ]);
 
   const summary = toSongSummary(row);
   const song: SongDetail = {
@@ -277,33 +290,36 @@ export async function getSongBySlug(
 }
 
 export async function getExplore(db: Db): Promise<ExploreData> {
-  const trendingRows = await db.query<SongRow>(
-    `${SONG_SELECT} ORDER BY likes DESC, s.created_at DESC, s.id DESC LIMIT 6`,
-  );
-  const newestRows = await db.query<SongRow>(
-    `${SONG_SELECT} ORDER BY s.created_at DESC, s.id DESC LIMIT 6`,
-  );
-  const genreRows = await db.query<{ name: string; count: number }>(
-    `SELECT genre AS name, COUNT(*)::int AS count
-     FROM public.songs GROUP BY genre ORDER BY count DESC, genre ASC`,
-  );
-  const creatorRows = await db.query<{
-    username: string;
-    display_name: string;
-    avatar_seed: string;
-    song_count: number;
-    total_likes: number;
-  }>(
-    `SELECT p.username, p.display_name, p.avatar_seed,
-            COUNT(s.id)::int AS song_count,
-            COALESCE(SUM((SELECT COUNT(*) FROM public.likes l WHERE l.song_id = s.id)), 0)::int AS total_likes
-     FROM public.profiles p
-     LEFT JOIN public.songs s ON s.creator_id = p.id
-     GROUP BY p.id
-     HAVING COUNT(s.id) > 0
-     ORDER BY total_likes DESC, song_count DESC, p.username ASC
-     LIMIT 8`,
-  );
+  // Las 4 consultas son independientes: en paralelo (compatible con max_pipeline: 1, D17).
+  const [trendingRows, newestRows, genreRows, creatorRows] = await Promise.all([
+    db.query<SongSummaryRow>(
+      `${SONG_SUMMARY_SELECT} ORDER BY likes DESC, s.created_at DESC, s.id DESC LIMIT 6`,
+    ),
+    db.query<SongSummaryRow>(
+      `${SONG_SUMMARY_SELECT} ORDER BY s.created_at DESC, s.id DESC LIMIT 6`,
+    ),
+    db.query<{ name: string; count: number }>(
+      `SELECT genre AS name, COUNT(*)::int AS count
+       FROM public.songs GROUP BY genre ORDER BY count DESC, genre ASC`,
+    ),
+    db.query<{
+      username: string;
+      display_name: string;
+      avatar_seed: string;
+      song_count: number;
+      total_likes: number;
+    }>(
+      `SELECT p.username, p.display_name, p.avatar_seed,
+              COUNT(s.id)::int AS song_count,
+              COALESCE(SUM((SELECT COUNT(*) FROM public.likes l WHERE l.song_id = s.id)), 0)::int AS total_likes
+       FROM public.profiles p
+       LEFT JOIN public.songs s ON s.creator_id = p.id
+       GROUP BY p.id
+       HAVING COUNT(s.id) > 0
+       ORDER BY total_likes DESC, song_count DESC, p.username ASC
+       LIMIT 8`,
+    ),
+  ]);
 
   return {
     trending: trendingRows.map(toSongSummary),
@@ -333,8 +349,8 @@ export async function getPublicListById(db: Db, id: string): Promise<ListDetail 
     [id],
   );
   if (!row) return null;
-  const songRows = await db.query<SongRow>(
-    `${SONG_SELECT}
+  const songRows = await db.query<SongSummaryRow>(
+    `${SONG_SUMMARY_SELECT}
      JOIN public.list_songs ls ON ls.song_id = s.id
      WHERE ls.list_id = $1
      ORDER BY ls.added_at DESC, s.id DESC`,
@@ -362,8 +378,8 @@ export async function getProfile(db: Db, username: string): Promise<ProfileDetai
   );
   if (!profile) return null;
 
-  const songRows = await db.query<SongRow>(
-    `${SONG_SELECT} WHERE p.username = $1 ORDER BY s.created_at DESC, s.id DESC`,
+  const songRows = await db.query<SongSummaryRow>(
+    `${SONG_SUMMARY_SELECT} WHERE p.username = $1 ORDER BY s.created_at DESC, s.id DESC`,
     [normalized],
   );
   const listRows = await db.query<ListRow>(

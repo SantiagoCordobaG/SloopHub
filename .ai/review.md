@@ -387,3 +387,17 @@
 - Verificación en producción (`https://sloop-hub.vercel.app`): `/`, `/library`, `/song/techno01-2`, `/upload`, `/help`, `/api/songs/techno01-2/download` y `/api/songs/techno01-2/source` → **200**; sha256 de `/source` = `fd765720688b6a66086004ace5632c5de6a8f8e2acebac02f988c6561ae7150f` (original exacto); `/upload` contiene «portada opcional» y no «audio de vista previa»; `information_schema.columns` de `songs` solo muestra `storage_bytes` (sin `audio_url`); `get_runtime_errors` (10 min) → «No runtime errors found»; `list_migrations`: 0002, 0004, hotfix, 0003, drop_audio_url_final.
 - Riesgos/residual: no se probó una subida real en producción (no se escribieron datos); objetos R2 existentes: 2 (canción + portada), 0 de audio. El historial de migraciones de Supabase conserva `0004_drop_audio_url` y el hotfix de restauración; el esquema final ya es el correcto (sin `audio_url`).
 - Estado: **desplegado y verificado en producción**.
+
+## Ronda 31 — Navegación con `loading.tsx` y ahorro de cuota (D25)
+- Fecha: 2026-12-30. Auditado el diff real: `app/library/loading.tsx`, `app/explore/loading.tsx`, `app/library/lists/loading.tsx`, `app/library/lists/[id]/loading.tsx` (nuevos), `lib/cached-queries.ts`, `lib/queries.ts`, `app/song/[slug]/page.tsx`, `app/u/[username]/page.tsx`, `app/library/lists/[id]/page.tsx` y `.ai/plan.md`.
+- Verificación del director:
+  - `npm test` → **95/95 pass, 0 fail**; `npm run typecheck` → exit 0.
+  - `DATABASE_URL='' npm run build` con `data/pglite` apartado temporalmente (restaurado con trap) → exit 0; `Generating static pages (5/5)`; rutas `● /song/[slug]`, `● /u/[username]`, `● /library/lists/[id]` sin paths prerenderizados; `/`, `/explore`, `/library`, `/library/lists` siguen `ƒ`. Prueba de que el build no consultó BD.
+  - `grep -rn "force-dynamic" app` → solo `/`, `/explore`, `/library`, `/library/lists` y las 8 rutas API; los 3 detalles declaran `revalidate = 300` + `generateStaticParams()` → `[]`. `REVALIDATE_SECONDS = 300` y `revalidateTag(CATALOG_TAG, { expire: 0 })` intacto.
+  - `lib/queries.ts`: listados/explore/perfil/listas/relacionadas usan `SONG_SUMMARY_SELECT` sin columnas pesadas; `getSongBySlug` usa `SONG_DETAIL_SELECT` y conserva `description`, `format_version`, `sections`, `tracks`, `pattern_length`; `Promise.all` en `listSongs`, `getExplore` y consultas secundarias de `getSongBySlug`. Los tests de formas de `queries.test.ts` siguen verdes.
+  - Los 4 `loading.tsx` existen, sin `app/loading.tsx` raíz; server components con `role="status"`, `aria-busy` y texto `sr-only`; usan solo clases existentes.
+  - Humo local (`DATABASE_URL='' PORT=3138 npm start`): `/library`, `/explore`, `/library/lists` → 200; `/song/<inexistente>` → 404 y segunda petición `x-nextjs-cache: HIT`; servidor 3138 parado y puerto libre.
+- Hallazgos:
+  - **[MENOR — ACEPTADO]** Las rutas ISR de detalle cachean el 404 hasta 300 s (`x-nextjs-cache: HIT` observado en slugs inexistentes). Un `/u/<username>` visitado antes de registrarse, o una lista privada que luego se publique, podría seguir dando 404 hasta 5 min. Impacto bajo; el TTL lo resuelve.
+  - **[NO VERIFICADO]** No se probó en navegador real que el esqueleto aparece al instante al pulsar LIBRARY/EXPLORE (solo build y HTTP local), ni la invalidación del full-route cache ISR por `revalidateTag` en Vercel producción; queda el respaldo del TTL de 300 s. No desplegado.
+- Estado: **aprobado en código y build local**; pendiente verificación visual/producción tras desplegar.

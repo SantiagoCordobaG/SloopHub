@@ -5,7 +5,12 @@ import SongCard from '@/components/SongCard';
 import { Avatar, EmptyPanel, Icon } from '@/components/ui';
 import { getCachedPublicListById } from '@/lib/cached-queries';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 300;
+
+/** ISR on-demand: sin rutas conocidas en build (no consulta la BD). */
+export async function generateStaticParams() {
+  return [];
+}
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const { id } = await params;

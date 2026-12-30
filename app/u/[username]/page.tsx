@@ -7,7 +7,12 @@ import { Avatar, EmptyPanel, SectionTitle } from '@/components/ui';
 import { formatCount, formatDate } from '@/lib/format';
 import { getCachedProfile } from '@/lib/cached-queries';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 300;
+
+/** ISR on-demand: sin rutas conocidas en build (no consulta la BD). */
+export async function generateStaticParams() {
+  return [];
+}
 
 export async function generateMetadata({ params }: { params: Promise<{ username: string }> }): Promise<Metadata> {
   const { username } = await params;

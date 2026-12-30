@@ -7,7 +7,12 @@ import { Avatar, HeartIcon, Icon, SectionTitle } from '@/components/ui';
 import { formatCount, formatTime, genreColor, SECTION_COLORS, TRACK_COLORS } from '@/lib/format';
 import { getCachedListSongs, getCachedPublicLists, getCachedSongBySlug } from '@/lib/cached-queries';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 300;
+
+/** ISR on-demand: sin rutas conocidas en build (no consulta la BD). */
+export async function generateStaticParams() {
+  return [];
+}
 
 export async function generateMetadata({
   params,
