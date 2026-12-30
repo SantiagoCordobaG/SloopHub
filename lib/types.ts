@@ -29,8 +29,6 @@ export interface SongSummary {
   durationSec: number;
   firmware: string;
   coverUrl: string | null;
-  audioUrl: string | null;
-  hasAudio: boolean;
   likes: number;
   createdAt: string;
   tags: string[];
@@ -90,7 +88,6 @@ export interface SongFilters {
   bpmMin?: number;
   bpmMax?: number;
   firmware?: string;
-  hasAudio?: boolean;
   sort?: 'popular' | 'newest';
   limit?: number;
   offset?: number;

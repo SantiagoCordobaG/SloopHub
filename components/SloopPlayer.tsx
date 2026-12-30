@@ -1,8 +1,8 @@
 'use client';
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import SongPlayer from './SongPlayer';
+import { memo, useEffect, useState } from 'react';
 import { Icon } from './ui';
+import { usePlayer } from '@/context/PlayerContext';
 import type { SongSummary } from '@/lib/types';
 import { formatTime, SECTION_COLORS, TRACK_COLORS } from '@/lib/format';
 import {
@@ -11,27 +11,25 @@ import {
   drumKitName,
   enginePresetName,
 } from '@/lib/sloop/constants';
-import {
-  buildSectionState,
-  buildSongEntryState,
-  buildWorkletState,
-  type WorkletState,
-} from '@/lib/sloop/snapshot';
+import { renderWav, type RenderSelection } from '@/lib/sloop/render';
 import { fetchSloopSong } from '@/lib/sloop/song-source';
-import { SloopEngine } from '@/lib/sloop/engine';
-import { renderWav, selectionDurationSec, type RenderSelection } from '@/lib/sloop/render';
-import type {
-  DecodedTrack,
-  Fun6Project,
-  ParsedSloopSong,
-  SectionScene,
-  SynthStep,
-} from '@/lib/sloopsong';
+import {
+  SECTION_ORDER,
+  activeProjectFor,
+  initialTrackMute,
+  loopBars,
+  safeDuration,
+  sectionBars,
+  selectionLabel,
+  selectionSuffix,
+  type PlaybackStatus,
+  type TrackMute,
+} from '@/lib/sloop/playback';
+import type { DecodedTrack, Fun6Project, ParsedSloopSong, SynthStep } from '@/lib/sloopsong';
 
-type PlaybackStatus = 'ready' | 'playing' | 'paused' | 'stopped' | 'ended' | 'error';
-
-const SECTION_ORDER: readonly SectionScene[] = ['A', 'B', 'C', 'D'];
 const FALLBACK_TRACK_COLORS = ['var(--blue)', 'var(--green)', 'var(--yellow)', 'var(--orange)'];
+const NO_POSITIONS: number[] = [-1, -1, -1, -1];
+const NO_MUTE: TrackMute = [false, false, false, false];
 const NOTE_LETTERS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const ROW_H = 10;
 const FOUR: readonly number[] = [0, 1, 2, 3];
@@ -80,99 +78,6 @@ function barsText(bars: number): string {
 function trackColor(project: Fun6Project, index: number): string {
   const name = project.tracks[index]?.color ?? '';
   return TRACK_COLORS[name] ?? FALLBACK_TRACK_COLORS[index] ?? 'var(--accent)';
-}
-
-function barSec(project: Fun6Project): number {
-  return (4 * 60) / project.bpm;
-}
-
-function applyMix(state: WorkletState, muted: readonly boolean[], solo: number): WorkletState {
-  return {
-    ...state,
-    solo: solo & 0x0f,
-    tracks: state.tracks.map((t, i) => ({
-      ...t,
-      p: t.p.map((v, pi) => (pi === 40 ? (muted[i] ? 1 : 0) : v)),
-    })),
-  };
-}
-
-function stateForSelection(
-  parsed: ParsedSloopSong,
-  sel: RenderSelection,
-  entryIdx: number,
-  muted: readonly boolean[],
-  solo: number,
-): WorkletState | null {
-  let state: WorkletState | null = null;
-  if (sel.kind === 'loop') {
-    state = buildWorkletState(parsed.project);
-  } else if (sel.kind === 'section') {
-    state = buildSectionState(parsed, sel.scene) ?? buildWorkletState(parsed.project);
-  } else {
-    const entries = parsed.project.orderEntries;
-    const entry = entries[entryIdx] ?? entries[0];
-    if (entry) state = buildSongEntryState(parsed, entry.sceneName);
-    if (!state) state = buildWorkletState(parsed.project);
-  }
-  return state ? applyMix(state, muted, solo) : null;
-}
-
-function safeDuration(parsed: ParsedSloopSong, sel: RenderSelection): number {
-  try {
-    return selectionDurationSec(parsed, sel);
-  } catch {
-    return parsed.project.loopDurationSec;
-  }
-}
-
-function localElapsed(parsed: ParsedSloopSong, sel: RenderSelection, raw: number): number {
-  const total = safeDuration(parsed, sel);
-  if (total <= 0) return 0;
-  if (sel.kind === 'song') {
-    if (parsed.project.orderLoop) return ((raw % total) + total) % total;
-    return Math.min(Math.max(0, raw), total);
-  }
-  return ((raw % total) + total) % total;
-}
-
-function activeProjectFor(
-  parsed: ParsedSloopSong,
-  sel: RenderSelection,
-  entryIdx: number,
-): Fun6Project | null {
-  if (sel.kind === 'loop') return parsed.project;
-  if (sel.kind === 'section') return parsed.sections[sel.scene] ?? null;
-  const entries = parsed.project.orderEntries;
-  const entry = entries[entryIdx] ?? entries[0];
-  return entry ? (parsed.sections[entry.sceneName] ?? null) : null;
-}
-
-function loopBars(project: Fun6Project): number {
-  let bars = 0;
-  for (const t of project.decodedTracks) {
-    const spb = t.stepsPerBar > 0 ? t.stepsPerBar : 16;
-    bars = Math.max(bars, t.length / spb);
-  }
-  return bars;
-}
-
-function sectionBars(parsed: ParsedSloopSong, scene: SectionScene): number {
-  const entry = parsed.project.orderEntries.find((e) => e.sceneName === scene);
-  if (entry) return entry.bars;
-  const sec = parsed.sections[scene];
-  return sec ? loopBars(sec) : 0;
-}
-
-function selectionSuffix(sel: RenderSelection): string {
-  if (sel.kind === 'section') return `scene-${sel.scene.toLowerCase()}`;
-  return sel.kind;
-}
-
-function selectionLabel(sel: RenderSelection): string {
-  if (sel.kind === 'loop') return 'Loop';
-  if (sel.kind === 'section') return `Sección ${sel.scene}`;
-  return 'Canción';
 }
 
 function describeSynthStep(
@@ -430,341 +335,97 @@ const DrumGrid = memo(function DrumGrid({ track, position, active, color }: Drum
 /* Reproductor                                                         */
 /* ------------------------------------------------------------------ */
 
-export default function SloopPlayer({ song, queue }: { song: SongSummary; queue: SongSummary[] }) {
-  const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [loadError, setLoadError] = useState('');
-  const [parsed, setParsed] = useState<ParsedSloopSong | null>(null);
-  const [mounted, setMounted] = useState(false);
-  const [selection, setSelection] = useState<RenderSelection>({ kind: 'loop' });
-  const [status, setStatus] = useState<PlaybackStatus>('ready');
-  const [engineError, setEngineError] = useState('');
-  const [elapsed, setElapsed] = useState(0);
-  const [positions, setPositions] = useState<number[]>([-1, -1, -1, -1]);
-  const [trackMuted, setTrackMuted] = useState<[boolean, boolean, boolean, boolean]>([
-    false,
-    false,
-    false,
-    false,
-  ]);
-  const [soloMask, setSoloMask] = useState(0);
-  const [currentEntry, setCurrentEntry] = useState(0);
-  const [volume, setVolume] = useState(0.8);
-  const [volMuted, setVolMuted] = useState(false);
+export default function SloopPlayer({ song }: { song: SongSummary }) {
+  const {
+    current,
+    status,
+    time: elapsed,
+    duration: totalDuration,
+    volume,
+    muted,
+    parsed,
+    loadState,
+    loadError,
+    engineError,
+    selection,
+    positions,
+    currentEntry,
+    trackMuted,
+    soloMask,
+    toggle,
+    stop,
+    playSong,
+    setVolume,
+    toggleMute,
+    setSelection,
+    toggleTrackMute,
+    toggleTrackSolo,
+  } = usePlayer();
+  const [pageParsed, setPageParsed] = useState<ParsedSloopSong | null>(null);
+  const [pageLoadState, setPageLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [pageLoadError, setPageLoadError] = useState('');
+  const [localSelection, setLocalSelection] = useState<RenderSelection>({ kind: 'loop' });
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
 
-  const engineRef = useRef<SloopEngine | null>(null);
-  const parsedRef = useRef<ParsedSloopSong | null>(null);
-  const selectionRef = useRef<RenderSelection>({ kind: 'loop' });
-  const statusRef = useRef<PlaybackStatus>('ready');
-  const startAtRef = useRef(0);
-  const entryRef = useRef(0);
-  const elapsedRef = useRef(0);
-  const trackMutedRef = useRef<[boolean, boolean, boolean, boolean]>([
-    false,
-    false,
-    false,
-    false,
-  ]);
-  const soloMaskRef = useRef(0);
-  const volMutedRef = useRef(false);
-  const mountedRef = useRef(true);
-
-  const setPlayback = useCallback((next: PlaybackStatus) => {
-    statusRef.current = next;
-    setStatus(next);
-  }, []);
-
-  const updateElapsed = useCallback((next: number) => {
-    elapsedRef.current = next;
-    setElapsed(next);
-  }, []);
-
-  const getEngine = useCallback((): SloopEngine => {
-    const existing = engineRef.current;
-    if (existing && existing.state !== 'closed') return existing;
-    const eng = new SloopEngine();
-    eng.onTransport = (pos) => {
-      if (mountedRef.current) setPositions(pos);
-    };
-    eng.onError = (err) => {
-      eng.panic();
-      eng.play(false);
-      if (!mountedRef.current) return;
-      setEngineError(err.message);
-      statusRef.current = 'error';
-      setStatus('error');
-    };
-    engineRef.current = eng;
-    return eng;
-  }, []);
-
-  useEffect(() => {
-    setMounted(true);
-    return () => {
-      mountedRef.current = false;
-      const eng = engineRef.current;
-      engineRef.current = null;
-      if (eng) void eng.close();
-    };
-  }, []);
-
   useEffect(() => {
     const ctrl = new AbortController();
-    let alive = true;
-    const prevEngine = engineRef.current;
-    if (prevEngine) {
-      engineRef.current = null;
-      void prevEngine.close();
-    }
-    setPhase('loading');
-    setParsed(null);
-    parsedRef.current = null;
-    setEngineError('');
-    setExportError('');
-    setPlayback('ready');
-    updateElapsed(0);
-    setPositions([-1, -1, -1, -1]);
-    setCurrentEntry(0);
-    entryRef.current = 0;
-    setLoadError('');
+    setPageLoadState('loading');
+    setPageParsed(null);
+    setPageLoadError('');
+    setLocalSelection({ kind: 'loop' });
     fetchSloopSong(song.slug, ctrl.signal)
       .then((p) => {
-        if (!alive) return;
-        setParsed(p);
-        parsedRef.current = p;
-        const muted: [boolean, boolean, boolean, boolean] = [false, false, false, false];
-        for (let i = 0; i < 4; i++) {
-          muted[i] = (p.project.decodedTracks[i]?.params[40] ?? 0) !== 0;
-        }
-        trackMutedRef.current = muted;
-        setTrackMuted(muted);
-        soloMaskRef.current = 0;
-        setSoloMask(0);
-        selectionRef.current = { kind: 'loop' };
-        setSelection({ kind: 'loop' });
-        entryRef.current = 0;
-        setCurrentEntry(0);
-        updateElapsed(0);
-        setPositions([-1, -1, -1, -1]);
-        setPlayback('ready');
-        setPhase('ready');
+        if (ctrl.signal.aborted) return;
+        setPageParsed(p);
+        setPageLoadState('ready');
       })
       .catch((err: unknown) => {
-        if (!alive || ctrl.signal.aborted) return;
-        const msg = err instanceof Error ? err.message : 'No se pudo cargar la canción.';
-        setLoadError(msg);
-        setPhase('error');
+        if (ctrl.signal.aborted) return;
+        setPageLoadError(err instanceof Error ? err.message : 'No se pudo cargar la canción.');
+        setPageLoadState('error');
       });
-    return () => {
-      alive = false;
-      ctrl.abort();
-    };
-  }, [song.slug, setPlayback, updateElapsed]);
+    return () => ctrl.abort();
+  }, [song.slug]);
 
-  // Bucle de tiempo y cambio de sección en modo Canción.
-  useEffect(() => {
-    if (status !== 'playing' || !parsed) return;
-    let raf = 0;
-    const tick = () => {
-      const eng = engineRef.current;
-      const p = parsedRef.current;
-      const sel = selectionRef.current;
-      const now = eng?.contextTime;
-      if (!eng || !p || now == null) {
-        raf = requestAnimationFrame(tick);
-        return;
-      }
-      const raw0 = Math.max(0, now - startAtRef.current);
-      if (sel.kind === 'song') {
-        const total = safeDuration(p, sel);
-        let raw = raw0;
-        if (total > 0 && raw >= total) {
-          if (p.project.orderLoop) {
-            const wraps = Math.floor(raw / total);
-            raw -= wraps * total;
-            startAtRef.current += wraps * total;
-          } else {
-            eng.panic();
-            eng.play(false);
-            updateElapsed(total);
-            setPositions([-1, -1, -1, -1]);
-            setPlayback('ended');
-            return;
-          }
-        }
-        const bar = barSec(p.project);
-        const entries = p.project.orderEntries;
-        let idx = 0;
-        let acc = 0;
-        for (let i = 0; i < entries.length; i++) {
-          const entry = entries[i];
-          if (!entry) break;
-          const d = entry.bars * bar;
-          if (raw >= acc + d && i < entries.length - 1) {
-            acc += d;
-            idx = i + 1;
-          } else {
-            idx = i;
-            break;
-          }
-        }
-        if (idx !== entryRef.current) {
-          entryRef.current = idx;
-          setCurrentEntry(idx);
-          const st = stateForSelection(p, sel, idx, trackMutedRef.current, soloMaskRef.current);
-          // En el límite de sección el firmware reinicia cada pista al paso 0.
-          if (st) eng.restart(st);
-        }
-        const prev = elapsedRef.current;
-        if (Math.abs(raw - prev) >= 0.04 || raw < prev) updateElapsed(raw);
-      } else {
-        const total = safeDuration(p, sel);
-        const local = total > 0 ? raw0 % total : 0;
-        const prev = elapsedRef.current;
-        if (Math.abs(local - prev) >= 0.04 || local < prev) updateElapsed(local);
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [status, parsed, setPlayback, updateElapsed]);
+  const isCurrent = current?.slug === song.slug;
 
-  const handlePlayPause = async () => {
-    const p = parsedRef.current;
-    if (!p || phase !== 'ready') return;
-    setEngineError('');
-    try {
-      if (statusRef.current === 'playing') {
-        const eng = engineRef.current;
-        if (eng) {
-          const now = eng.contextTime;
-          if (now != null) {
-            const local = localElapsed(p, selectionRef.current, Math.max(0, now - startAtRef.current));
-            updateElapsed(local);
-          }
-          await eng.pause();
-        }
-        setPlayback('paused');
-        return;
-      }
-      if (statusRef.current === 'paused') {
-        const eng = getEngine();
-        await eng.resume();
-        const now = eng.contextTime ?? 0;
-        startAtRef.current = now - elapsedRef.current;
-        setPlayback('playing');
-        return;
-      }
-      const eng = getEngine();
-      if (eng.state === 'idle') {
-        await eng.start();
-      } else if (eng.state === 'paused') {
-        await eng.resume();
-      }
-      eng.setVolume(volMutedRef.current ? 0 : volume);
-      entryRef.current = 0;
-      setCurrentEntry(0);
-      const state = stateForSelection(
-        p,
-        selectionRef.current,
-        0,
-        trackMutedRef.current,
-        soloMaskRef.current,
-      );
-      if (state) eng.restart(state);
-      startAtRef.current = eng.contextTime ?? 0;
-      updateElapsed(0);
-      setPositions([-1, -1, -1, -1]);
-      setPlayback('playing');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'No se pudo iniciar la reproducción.';
-      setEngineError(msg);
-      setPlayback('error');
+  const effParsed = isCurrent ? parsed : pageParsed;
+  const effLoadState = isCurrent ? loadState : pageLoadState;
+  const effLoadError = isCurrent ? loadError : pageLoadError;
+  const effSelection = isCurrent ? selection : localSelection;
+  const effPositions = isCurrent ? positions : NO_POSITIONS;
+  const effEntry = isCurrent ? currentEntry : 0;
+  const effStatus: PlaybackStatus = isCurrent ? status : 'ready';
+  const effElapsed = isCurrent ? elapsed : 0;
+  const effTotalDuration = isCurrent
+    ? totalDuration
+    : effParsed
+      ? safeDuration(effParsed, effSelection)
+      : 0;
+  const effTrackMuted = isCurrent
+    ? trackMuted
+    : effParsed
+      ? initialTrackMute(effParsed.project)
+      : NO_MUTE;
+  const effSoloMask = isCurrent ? soloMask : 0;
+  const effEngineError = isCurrent ? engineError : '';
+
+  const chooseSelection = (nextSel: RenderSelection) => {
+    if (isCurrent) setSelection(nextSel);
+    else setLocalSelection(nextSel);
+  };
+
+  const handlePlay = () => {
+    if (isCurrent) {
+      toggle();
+      return;
     }
-  };
-
-  const handleStop = () => {
-    const eng = engineRef.current;
-    if (eng) {
-      eng.panic();
-      eng.play(false);
-    }
-    entryRef.current = 0;
-    setCurrentEntry(0);
-    updateElapsed(0);
-    setPositions([-1, -1, -1, -1]);
-    setPlayback('stopped');
-  };
-
-  const changeSelection = (next: RenderSelection) => {
-    const p = parsedRef.current;
-    if (!p) return;
-    const eng = engineRef.current;
-    const current = statusRef.current;
-    const active = current === 'playing';
-    const paused = current === 'paused';
-    selectionRef.current = next;
-    setSelection(next);
-    entryRef.current = 0;
-    setCurrentEntry(0);
-    setPositions([-1, -1, -1, -1]);
-    updateElapsed(0);
-    const state = stateForSelection(p, next, 0, trackMutedRef.current, soloMaskRef.current);
-    if (eng && eng.state !== 'idle' && eng.state !== 'closed' && state) {
-      if (active) {
-        eng.restart(state);
-        startAtRef.current = eng.contextTime ?? 0;
-      } else if (paused) {
-        eng.sync(state);
-      } else {
-        eng.sync(state);
-        if (current === 'ended') setPlayback('stopped');
-      }
-    } else if (current !== 'ready') {
-      setPlayback('ready');
-    }
-  };
-
-  const applyLiveMix = (muted: readonly boolean[], solo: number) => {
-    const p = parsedRef.current;
-    const eng = engineRef.current;
-    if (!p || !eng || eng.state === 'idle' || eng.state === 'closed') return;
-    const st = stateForSelection(p, selectionRef.current, entryRef.current, muted, solo);
-    if (st) eng.sync(st);
-  };
-
-  const toggleMute = (index: number) => {
-    const prev = trackMutedRef.current;
-    const next: [boolean, boolean, boolean, boolean] = [prev[0], prev[1], prev[2], prev[3]];
-    next[index] = !prev[index];
-    trackMutedRef.current = next;
-    setTrackMuted(next);
-    applyLiveMix(next, soloMaskRef.current);
-  };
-
-  const toggleSolo = (index: number) => {
-    const next = soloMaskRef.current ^ (1 << index);
-    soloMaskRef.current = next;
-    setSoloMask(next);
-    applyLiveMix(trackMutedRef.current, next);
-  };
-
-  const handleVolume = (value: number) => {
-    setVolume(value);
-    engineRef.current?.setVolume(volMutedRef.current ? 0 : value);
-  };
-
-  const toggleVolMute = () => {
-    const next = !volMutedRef.current;
-    volMutedRef.current = next;
-    setVolMuted(next);
-    engineRef.current?.setVolume(next ? 0 : volume);
+    playSong(song, undefined, effSelection);
   };
 
   const handleExport = async () => {
-    const p = parsedRef.current;
-    if (!p || exporting) return;
+    if (!effParsed || exporting) return;
     setExporting(true);
     setExportError('');
     try {
@@ -772,33 +433,39 @@ export default function SloopPlayer({ song, queue }: { song: SongSummary; queue:
         setTimeout(resolve, 0);
       });
       const bytes = await loadWasmBytes();
-      const sel = selectionRef.current;
-      const wav = await renderWav(p, sel, bytes);
-      if (!mountedRef.current) return;
+      const wav = await renderWav(effParsed, effSelection, bytes);
       const blob = new Blob([wav.slice()], { type: 'audio/wav' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${song.slug}-${selectionSuffix(sel)}.wav`;
+      a.download = `${song.slug}-${selectionSuffix(effSelection)}.wav`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
-      if (mountedRef.current) {
-        setExportError(err instanceof Error ? err.message : 'No se pudo exportar el WAV.');
-      }
+      setExportError(err instanceof Error ? err.message : 'No se pudo exportar el WAV.');
     } finally {
-      if (mountedRef.current) setExporting(false);
+      setExporting(false);
     }
   };
 
-  const totalDuration = useMemo(
-    () => (parsed ? safeDuration(parsed, selection) : 0),
-    [parsed, selection],
-  );
+  if (effLoadState === 'error') {
+    return (
+      <div className="sloop-player" data-state="error">
+        <p className="sloop-error" role="alert">
+          <Icon name="warning" size={14} /> No se pudo reproducir esta canción:{' '}
+          {effLoadError || 'formato no soportado'}.
+        </p>
+        <p className="sloop-notice">
+          <Icon name="info" size={14} /> Puedes descargar el archivo original:{' '}
+          <a href={`/api/songs/${song.slug}/download`}>descargar .sloopsong</a>.
+        </p>
+      </div>
+    );
+  }
 
-  if (phase === 'loading') {
+  if (effLoadState === 'idle' || effLoadState === 'loading' || !effParsed) {
     return (
       <div className="sloop-player" data-state="loading" aria-busy="true">
         <p className="sloop-skeleton" role="status">
@@ -808,45 +475,26 @@ export default function SloopPlayer({ song, queue }: { song: SongSummary; queue:
     );
   }
 
-  if (phase === 'error' || !parsed) {
-    return (
-      <div className="sloop-player" data-state="error">
-        {song.hasAudio ? (
-          <>
-            <SongPlayer song={song} queue={queue} />
-            <p className="sloop-notice" role="status">
-              <Icon name="info" size={14} /> No se pudo abrir el archivo nativo (
-              {loadError || 'formato no soportado'}); se muestra la vista previa de audio.
-            </p>
-          </>
-        ) : (
-          <p className="sloop-error" role="alert">
-            <Icon name="warning" size={14} /> No se pudo reproducir esta canción:{' '}
-            {loadError || 'formato no soportado'}. Puedes descargar el archivo .sloopsong.
-          </p>
-        )}
-      </div>
-    );
-  }
-
-  const rootState: string = status === 'ready' ? 'ready' : status;
-  const activeProject = activeProjectFor(parsed, selection, currentEntry);
-  const mixProject = activeProject ?? parsed.project;
-  const percent = totalDuration > 0 ? Math.min(100, Math.max(0, (elapsed / totalDuration) * 100)) : 0;
+  const rootState: string = effStatus === 'ready' ? 'ready' : effStatus;
+  const activeProject = activeProjectFor(effParsed, effSelection, effEntry);
+  const mixProject = activeProject ?? effParsed.project;
+  const percent =
+    effTotalDuration > 0 ? Math.min(100, Math.max(0, (effElapsed / effTotalDuration) * 100)) : 0;
+  const playingNow = effStatus === 'playing';
   const statusText =
-    status === 'playing'
+    effStatus === 'playing'
       ? 'Reproduciendo'
-      : status === 'paused'
+      : effStatus === 'paused'
         ? 'En pausa'
-        : status === 'stopped'
+        : effStatus === 'stopped'
           ? 'Detenido'
-          : status === 'ended'
+          : effStatus === 'ended'
             ? 'Terminado'
-            : status === 'error'
+            : effStatus === 'error'
               ? 'Error de audio'
               : 'Motor SLOOP 2.8.5 (WASM)';
-  const sectionScenes = SECTION_ORDER.filter((scene) => parsed.sections[scene] !== undefined);
-  const songBars = parsed.project.orderEntries.reduce((acc, e) => acc + e.bars, 0);
+  const sectionScenes = SECTION_ORDER.filter((scene) => effParsed.sections[scene] !== undefined);
+  const songBars = effParsed.project.orderEntries.reduce((acc, e) => acc + e.bars, 0);
   const canExport = !exporting;
   const drumTrack = activeProject?.decodedTracks[3];
 
@@ -856,18 +504,16 @@ export default function SloopPlayer({ song, queue }: { song: SongSummary; queue:
         <button
           type="button"
           className="playbtn playbtn--lg sloop-play"
-          onClick={() => {
-            void handlePlayPause();
-          }}
-          aria-label={status === 'playing' ? `Pausar ${song.title}` : `Reproducir ${song.title}`}
-          aria-pressed={status === 'playing'}
+          onClick={handlePlay}
+          aria-label={playingNow ? `Pausar ${song.title}` : `Reproducir ${song.title}`}
+          aria-pressed={playingNow}
         >
-          <Icon name={status === 'playing' ? 'pause_fill' : 'play_fill'} size={26} />
+          <Icon name={playingNow ? 'pause_fill' : 'play_fill'} size={26} />
         </button>
         <div className="sloop-controls__main">
           <div className="sloop-controls__top">
             <span className="sloop-time">
-              {formatTime(elapsed)} / {formatTime(totalDuration)}
+              {formatTime(effElapsed)} / {formatTime(effTotalDuration)}
             </span>
             <span className="sloop-state" aria-live="polite">
               {statusText}
@@ -878,9 +524,9 @@ export default function SloopPlayer({ song, queue }: { song: SongSummary; queue:
             role="progressbar"
             aria-label="Progreso de reproducción"
             aria-valuemin={0}
-            aria-valuemax={Math.round(totalDuration * 100) / 100}
-            aria-valuenow={Math.round(elapsed * 100) / 100}
-            aria-valuetext={`${formatTime(elapsed)} de ${formatTime(totalDuration)}`}
+            aria-valuemax={Math.round(effTotalDuration * 100) / 100}
+            aria-valuenow={Math.round(effElapsed * 100) / 100}
+            aria-valuetext={`${formatTime(effElapsed)} de ${formatTime(effTotalDuration)}`}
           >
             <span className="sloop-progress__fill" style={{ width: `${percent}%` }} />
           </div>
@@ -889,11 +535,11 @@ export default function SloopPlayer({ song, queue }: { song: SongSummary; queue:
           <button
             type="button"
             className="icon-btn"
-            onClick={toggleVolMute}
-            aria-label={volMuted ? 'Activar sonido' : 'Silenciar'}
-            aria-pressed={volMuted}
+            onClick={toggleMute}
+            aria-label={muted ? 'Activar sonido' : 'Silenciar'}
+            aria-pressed={muted}
           >
-            <Icon name={volMuted ? 'speaker_mute' : 'speaker_wave_2'} size={20} />
+            <Icon name={muted ? 'speaker_mute' : 'speaker_wave_2'} size={20} />
           </button>
           <input
             type="range"
@@ -901,8 +547,8 @@ export default function SloopPlayer({ song, queue }: { song: SongSummary; queue:
             min={0}
             max={1}
             step={0.01}
-            value={volMuted ? 0 : volume}
-            onChange={(e) => handleVolume(Number(e.target.value))}
+            value={muted ? 0 : volume}
+            onChange={(e) => setVolume(Number(e.target.value))}
             aria-label="Volumen"
           />
         </div>
@@ -910,8 +556,8 @@ export default function SloopPlayer({ song, queue }: { song: SongSummary; queue:
           <button
             type="button"
             className="btn btn--outline sloop-btn-stop"
-            onClick={handleStop}
-            disabled={status === 'ready' || status === 'error'}
+            onClick={stop}
+            disabled={!isCurrent || effStatus === 'ready' || effStatus === 'error'}
             aria-label="Detener"
           >
             <span className="sloop-stop-icon" aria-hidden="true" /> STOP
@@ -932,9 +578,9 @@ export default function SloopPlayer({ song, queue }: { song: SongSummary; queue:
 
       <p className="sloop-engine-note">Audio del motor SLOOP 2.8.5 (WASM) — sin FM-1 física.</p>
 
-      {engineError && (
+      {effEngineError && (
         <p className="sloop-error" role="alert">
-          <Icon name="warning" size={14} /> {engineError}
+          <Icon name="warning" size={14} /> {effEngineError}
         </p>
       )}
       {exportError && (
@@ -943,13 +589,13 @@ export default function SloopPlayer({ song, queue }: { song: SongSummary; queue:
         </p>
       )}
 
-      {parsed.project.externalResources.length > 0 && (
+      {effParsed.project.externalResources.length > 0 && (
         <div className="sloop-notice sloop-notice--warn" role="note">
           <Icon name="warning" size={14} />
           <div>
             <p className="sloop-notice__title">Recursos externos no incluidos en el archivo</p>
             <ul className="sloop-notice__list">
-              {parsed.project.externalResources.map((res, i) => (
+              {effParsed.project.externalResources.map((res, i) => (
                 <li key={`${res.kind}-${i}`}>{res.detail}</li>
               ))}
             </ul>
@@ -960,14 +606,14 @@ export default function SloopPlayer({ song, queue }: { song: SongSummary; queue:
       <div className="sloop-selections" role="group" aria-label="Selección de reproducción">
         <button
           type="button"
-          className={`sloop-chip${selection.kind === 'loop' ? ' is-active' : ''}`}
-          aria-pressed={selection.kind === 'loop'}
-          onClick={() => changeSelection({ kind: 'loop' })}
+          className={`sloop-chip${effSelection.kind === 'loop' ? ' is-active' : ''}`}
+          aria-pressed={effSelection.kind === 'loop'}
+          onClick={() => chooseSelection({ kind: 'loop' })}
         >
-          Loop ({barsText(loopBars(parsed.project))})
+          Loop ({barsText(loopBars(effParsed.project))})
         </button>
         {sectionScenes.map((scene) => {
-          const activeChip = selection.kind === 'section' && selection.scene === scene;
+          const activeChip = effSelection.kind === 'section' && effSelection.scene === scene;
           const idx = SECTION_ORDER.indexOf(scene);
           return (
             <button
@@ -976,18 +622,18 @@ export default function SloopPlayer({ song, queue }: { song: SongSummary; queue:
               className={`sloop-chip${activeChip ? ' is-active' : ''}`}
               style={{ ['--chip-color' as string]: SECTION_COLORS[idx] ?? 'var(--accent)' }}
               aria-pressed={activeChip}
-              onClick={() => changeSelection({ kind: 'section', scene })}
+              onClick={() => chooseSelection({ kind: 'section', scene })}
             >
-              {scene} ({barsText(sectionBars(parsed, scene))})
+              {scene} ({barsText(sectionBars(effParsed, scene))})
             </button>
           );
         })}
-        {parsed.project.sectionsPlayable && (
+        {effParsed.project.sectionsPlayable && (
           <button
             type="button"
-            className={`sloop-chip sloop-chip--song${selection.kind === 'song' ? ' is-active' : ''}`}
-            aria-pressed={selection.kind === 'song'}
-            onClick={() => changeSelection({ kind: 'song' })}
+            className={`sloop-chip sloop-chip--song${effSelection.kind === 'song' ? ' is-active' : ''}`}
+            aria-pressed={effSelection.kind === 'song'}
+            onClick={() => chooseSelection({ kind: 'song' })}
           >
             Canción ({barsText(songBars)})
           </button>
@@ -1008,7 +654,7 @@ export default function SloopPlayer({ song, queue }: { song: SongSummary; queue:
             const presetLabel = isDrums
               ? drumKitName(t.params[63] ?? 0) || '—'
               : enginePresetName(t.engineId, t.presetIndex) || 'Sonido del proyecto';
-            const soloOn = (soloMask & (1 << i)) !== 0;
+            const soloOn = (effSoloMask & (1 << i)) !== 0;
             return (
               <div
                 key={i}
@@ -1030,10 +676,11 @@ export default function SloopPlayer({ song, queue }: { song: SongSummary; queue:
                 <div className="sloop-mix__btns">
                   <button
                     type="button"
-                    className={`sloop-mix__btn${trackMuted[i] ? ' is-on' : ''}`}
-                    aria-pressed={trackMuted[i]}
+                    className={`sloop-mix__btn${effTrackMuted[i] ? ' is-on' : ''}`}
+                    aria-pressed={effTrackMuted[i]}
                     aria-label={`Mute pista ${i + 1} (${engineLabel})`}
-                    onClick={() => toggleMute(i)}
+                    disabled={!isCurrent}
+                    onClick={() => toggleTrackMute(i)}
                   >
                     MUTE
                   </button>
@@ -1042,7 +689,8 @@ export default function SloopPlayer({ song, queue }: { song: SongSummary; queue:
                     className={`sloop-mix__btn sloop-mix__btn--solo${soloOn ? ' is-on' : ''}`}
                     aria-pressed={soloOn}
                     aria-label={`Solo pista ${i + 1} (${engineLabel})`}
-                    onClick={() => toggleSolo(i)}
+                    disabled={!isCurrent}
+                    onClick={() => toggleTrackSolo(i)}
                   >
                     SOLO
                   </button>
@@ -1053,10 +701,10 @@ export default function SloopPlayer({ song, queue }: { song: SongSummary; queue:
         </div>
       </section>
 
-      {mounted && activeProject && (
+      {activeProject && (
         <section className="sloop-viz" aria-labelledby="sloop-viz-title">
           <h3 className="sloop-section-title" id="sloop-viz-title">
-            VISUALIZACIÓN <span className="sloop-viz__sel">{selectionLabel(selection)}</span>
+            VISUALIZACIÓN <span className="sloop-viz__sel">{selectionLabel(effSelection)}</span>
           </h3>
           {[0, 1, 2].map((i) => {
             const t = activeProject.decodedTracks[i];
@@ -1066,8 +714,8 @@ export default function SloopPlayer({ song, queue }: { song: SongSummary; queue:
                 key={i}
                 trackIndex={i}
                 track={t}
-                position={positions[i] ?? -1}
-                active={status === 'playing'}
+                position={effPositions[i] ?? -1}
+                active={playingNow}
                 color={trackColor(activeProject, i)}
               />
             );
@@ -1075,8 +723,8 @@ export default function SloopPlayer({ song, queue }: { song: SongSummary; queue:
           {drumTrack && activeProject && (
             <DrumGrid
               track={drumTrack}
-              position={positions[3] ?? -1}
-              active={status === 'playing'}
+              position={effPositions[3] ?? -1}
+              active={playingNow}
               color={trackColor(activeProject, 3)}
             />
           )}

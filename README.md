@@ -37,7 +37,7 @@ vuelve a migrar y a sembrar. Se niega a ejecutarse si `DATABASE_URL` está defin
 
 Datos demo: 8 perfiles, 12 canciones, 53 likes, 3 listas (2 públicas; la lista
 privada "Quiero hacerlas" existe en BD pero no se expone en la web pública),
-13 canciones en listas. Assets en `public/audio`, `public/covers` y `public/seeds`
+13 canciones en listas. Assets en `public/covers` y `public/seeds`
 (generados con `scripts/build_seed_assets.py`). `public/seeds/techno01.sloopsong` es copia
 exacta del `techno01.sloopsong` real (5376 bytes, SHA-256
 `fd765720688b6a66086004ace5632c5de6a8f8e2acebac02f988c6561ae7150f`).
@@ -64,15 +64,16 @@ exacta del `techno01.sloopsong` real (5376 bytes, SHA-256
 - **Sesión:** `GET /api/auth/me` → `{ user }` o `{ user: null }`; `POST /api/auth/logout` → 204
   y cookie borrada. Cookie `sloophub_session` `HttpOnly`, `SameSite=Lax`, `Path=/`, 30 días.
 - **Subida:** `POST /api/songs` (multipart `FormData`, requiere sesión) con `file` (`.sloopsong`),
-  `title`, `genre`, `description`, `tags` (separadas por comas) y `cover`/`audio` opcionales.
+  `title`, `genre`, `description`, `tags` (separadas por comas) y `cover` opcional. Si el
+  multipart incluye un campo `audio`, la petición se rechaza con 400 `INVALID_FORM`.
   - `.sloopsong`: obligatorio, ≤ 6 MB, FUN6 (SLOOP 2.6+), validado con `parseSloopSong`
     (estructura, base64, `len`, CRC32, `order`). Se guarda el archivo original con nombre UUID.
   - Título 2–80, género de la lista, descripción ≤ 500, hasta 6 etiquetas de ≤ 24 caracteres.
   - Portada opcional JPEG/PNG/WebP ≤ 3 MB y mínimo 200×200 px (SVG rechazado); se convierte
     automáticamente en servidor a WebP (calidad 72, sin metadatos, centro-crop) y se ajusta a
     600×600 px como máximo. Si falta se genera una portada SVG determinista con la paleta del género.
-  - Audio de vista previa opcional MP3/OGG/WAV/M4A ≤ 15 MB; si falta, la canción se publica sin
-    vista previa MP3: la ficha la reproduce igualmente con el motor nativo SLOOP (WASM).
+  - No se sube audio de vista previa: la columna heredada de audio de `songs` se eliminó en la
+    migración `0004` y toda la reproducción usa el motor nativo SLOOP (WASM) sobre el `.sloopsong`.
   - Los objetos se guardan en local (`data/uploads` o `UPLOAD_DIR`) o en R2 si está configurado.
   - Respuesta 201 `{ song: { id, slug, title, url } }`; errores `{ error, code }`.
 - **Descarga:** `GET /api/songs/[slug]/download` devuelve el archivo original con
@@ -80,11 +81,11 @@ exacta del `techno01.sloopsong` real (5376 bytes, SHA-256
   application/octet-stream`, `Content-Length`, `ETag`/`X-Content-SHA256` si existe. Para subidas
   lee `songs/<id>.sloopsong` del almacenamiento; para semillas `/seeds/*.sloopsong` lee `public/`
   y, si no está en el filesystem de la función, redirige (302) a la URL estática.
-- **Media:** `GET /api/media/[...key]` sirve portadas y audios subidos con `Content-Type`
-  correcto, caché inmutable y `Range` (206/416) para audio.
+- **Media:** `GET /api/media/[...key]` sirve las portadas almacenadas bajo `covers/` con
+  `Content-Type` correcto y caché inmutable.
 - **Límites conocidos:** Vercel limita el cuerpo de una función a ~4,5 MB; el formulario sirve
-  para `.sloopsong` pequeños (techno01 = 5,3 KB) y audios moderados. La subida firmada directa
-  a R2 para cuerpos mayores queda pendiente.
+  para `.sloopsong` pequeños (techno01 = 5,3 KB). La subida firmada directa a R2 para cuerpos
+  mayores queda pendiente.
 
 ## Interfaz
 
@@ -93,20 +94,20 @@ Todas las páginas que consultan BD son dinámicas (`force-dynamic`), así que
 
 | Ruta | Contenido |
 | --- | --- |
-| `/` | Inicio: destacado (primera tendencia con audio), Tendencias, Recién subidas, Géneros y Creadores |
-| `/library` | Biblioteca: búsqueda, filtros (género, BPM mín/máx, firmware, con vista previa), orden popular/reciente, grid/lista, sidebar escritorio y bottom sheet en móvil; estado sincronizado con la URL |
+| `/` | Inicio: destacado (primera tendencia), Tendencias, Recién subidas, Géneros y Creadores |
+| `/library` | Biblioteca: búsqueda, filtros (género, BPM mín/máx, firmware), orden popular/reciente, grid/lista, sidebar escritorio y bottom sheet en móvil; estado sincronizado con la URL |
 | `/song/[slug]` | Ficha: portada, creador y likes totales bajo la portada, **reproductor nativo SLOOP** (play/pausa/stop, volumen, progreso, Loop/secciones/Canción, mezclador con Mute/Solo, piano roll, rejilla de batería, exportar WAV), secciones, pistas con rejilla de pasos, INFO, descarga `.sloopsong`, contador de likes estático, nota de subida disponible, listas públicas donde aparece y relacionadas |
 | `/explore` | Explorar: tendencias, recién subidas, géneros y creadores |
 | `/library/lists` | Listas públicas de la comunidad (las listas personales llegarán en la siguiente fase) |
 | `/library/lists/[id]` | Detalle de lista pública; una lista privada o inexistente responde 404 |
 | `/u/[username]` | Perfil público: avatar, bio, likes recibidos, canciones y listas públicas |
-| `/upload` | Subida real: con sesión muestra el formulario (`.sloopsong`, título, género, descripción, etiquetas, portada y audio opcionales); sin sesión muestra la puerta de acceso con «Entrar» y «Crear cuenta» |
+| `/upload` | Subida real: con sesión muestra el formulario (`.sloopsong`, título, género, descripción, etiquetas y portada opcional); sin sesión muestra la puerta de acceso con «Entrar» y «Crear cuenta» |
 | `/help` | Ayuda: cuentas, subida y límites, formato `.sloopsong`, reproductor, pendientes y créditos |
 | `/api/auth/register` · `/api/auth/login` · `/api/auth/logout` · `/api/auth/me` | Registro, login, logout y sesión actual |
 | `/api/songs` (`POST`) | Subida de canciones autenticada (multipart) |
 | `/api/songs/[slug]/download` | Descarga del `.sloopsong` original con cabeceras de adjunto |
 | `/api/songs/[slug]/source` | `.sloopsong` original servido inline (`application/json`) para el reproductor nativo del navegador |
-| `/api/media/[...key]` | Portadas y audios subidos (local o R2) |
+| `/api/media/[...key]` | Portadas almacenadas (local o R2) |
 | `not-found` / `error` | 404 amable y error con botón Reintentar |
 
 **Cabecera:** logo, nav `LIBRARY / EXPLORE / UPLOAD / HELP` y zona de cuenta: «ENTRAR»
@@ -115,11 +116,14 @@ En móvil (≤ 720 px) se muestra un enlace compacto con avatar al perfil y «SA
 El modal de acceso tiene pestañas «Entrar»/«Crear cuenta», foco atrapado, Escape y errores
 visibles.
 
-**Reproductor persistente:** un único `<audio>` global en `PlayerProvider`
-(`context/PlayerContext.tsx`). La cola sobrevive a la navegación con `next/link`;
-barra inferior de 76 px en escritorio, mini-reproductor de 66 px sobre las pestañas
-en móvil; play/pausa, anterior/siguiente, seek, volumen/silencio y atajo Espacio
-(ignorando inputs, botones y diálogos). Enlaces por `/song/[slug]`.
+**Reproductor persistente:** un único motor nativo SLOOP global en `PlayerProvider`
+(`context/PlayerContext.tsx`), compartido por tarjetas, filas, destacado, barra y ficha.
+Descarga y decodifica el `.sloopsong` original (`fetchSloopSong`) y aplica la misma lógica de
+transporte que la ficha (selección loop/sección/canción, mute/solo, volumen). La cola sobrevive a
+la navegación con `next/link`; barra inferior de 76 px en escritorio, mini-reproductor de 66 px
+sobre las pestañas en móvil; play/pausa, anterior/siguiente, volumen/silencio y atajo Espacio
+(ignorando inputs, botones y diálogos). Sin búsqueda (seek), no soportada por el motor. La barra
+se oculta en `/song/<slug>` de la canción actual. Enlaces por `/song/[slug]`.
 
 **Pendiente en la interfaz:** los me gusta siguen siendo contadores estáticos y no hay
 listas personales ni botón de eliminar/editar canciones.
@@ -166,14 +170,21 @@ Copia `.env.example` a `.env.local` y define lo que necesites (todas son opciona
   si están las cinco, `lib/storage.ts` escribe y lee en Cloudflare R2 con `@aws-sdk/client-s3`;
   si faltan, usa almacenamiento local.
 - `NEXT_PUBLIC_SITE_URL`: URL pública del sitio.
+- `TURNSTILE_SECRET_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`: Cloudflare Turnstile opcional.
+  Si el secreto está vacío, no se pide verificación anti-bots (flujo actual). La pública se fija
+  en tiempo de build (requiere redeploy al cambiarla).
+- `QUOTA_MAX_SONGS_PER_USER` (50), `QUOTA_MAX_STORAGE_MB_PER_USER` (500), `QUOTA_MAX_SONGS_TOTAL`
+  (1000), `QUOTA_MAX_STORAGE_MB_TOTAL` (8000): cuotas de subida. Valores ausentes o inválidos usan
+  el predeterminado.
 
 ## Supabase (PostgreSQL)
 
 1. Crea un proyecto en Supabase.
-2. Aplica las migraciones en orden (`0001_init.sql`, `0002_auth_upload.sql`): pégalas en el
+2. Aplica las migraciones en orden (`0001_init.sql`, `0002_auth_upload.sql`, `0003_abuse_limits.sql`): pégalas en el
    SQL Editor **o** ejecuta `npm run db:migrate` con `DATABASE_URL` apuntando al proyecto.
-   Las migraciones son idempotentes; crean tablas, índices, políticas RLS de lectura y las
-   tablas `user_credentials` y `sessions`.
+   Las migraciones son idempotentes; crean tablas, índices, políticas RLS de lectura, las
+   tablas `user_credentials` y `sessions`, la columna `songs.storage_bytes` y la tabla
+   `public.rate_limits` (rate limit compartido).
 3. Copia `.env.example` a `.env.local` y pega la cadena del **Transaction pooler** (puerto **6543**)
    en `DATABASE_URL`. La app usa `prepare: false`, `max_pipeline: 1` (sin pipelining), pool de 1
    conexión y SSL. Evita el Session pooler (`5432`): su límite de 15 conexiones de servidor se agota
@@ -181,9 +192,9 @@ Copia `.env.example` a `.env.local` y define lo que necesites (todas son opciona
 4. Siembra los datos demo (opcional): `npm run db:seed`.
 
 RLS: `profiles`, `songs` y `likes` tienen SELECT público; `lists` solo `is_public = true`;
-`list_songs` solo si su lista es pública. `user_credentials` y `sessions` tienen RLS activo
-**sin políticas**: las escrituras y lecturas de credenciales/sesiones pasan solo por rutas
-server-side con la conexión de la app. Las consultas públicas filtran además
+`list_songs` solo si su lista es pública. `user_credentials`, `sessions` y `rate_limits` tienen RLS activo
+**sin políticas**: las escrituras y lecturas de credenciales/sesiones y del rate limit pasan solo
+por rutas server-side con la conexión de la app. Las consultas públicas filtran además
 `is_public = true` de forma explícita.
 
 La conexión real a Supabase se verificó contra el proyecto del usuario con el Transaction pooler
@@ -194,10 +205,10 @@ PGlite (PostgreSQL en WASM) y los tests.
 ## Cloudflare R2
 
 Con las cinco variables `R2_*` definidas, `lib/storage.ts` usa `@aws-sdk/client-s3` para
-`put/get/delete` de `.sloopsong`, portadas y audios, y las URLs públicas usan
+`put/get/delete` de `.sloopsong` y portadas, y las URLs públicas usan
 `R2_PUBLIC_BASE_URL`. Sin ellas se guarda en `UPLOAD_DIR`/`data/uploads` y se sirve por
 `/api/media/<key>` y `/api/songs/[slug]/download`. El adaptador R2 está probado con un cliente
-inyectado y **verificado contra un bucket R2 real** (acceso público R2.dev): `PutObject`, lectura pública de portada/audio (con `Range`), descarga vía `GetObject` desde la app y `DeleteObject`. Requiere las cinco variables `R2_*` en `.env.local` (o en Vercel) para activarse.
+inyectado y **verificado contra un bucket R2 real** (acceso público R2.dev): `PutObject`, lectura pública de portada (con `Range`), descarga vía `GetObject` desde la app y `DeleteObject`. Requiere las cinco variables `R2_*` en `.env.local` (o en Vercel) para activarse.
 
 ## Vercel
 
@@ -219,16 +230,58 @@ inyectado y **verificado contra un bucket R2 real** (acceso público R2.dev): `P
   salen de las APIs.
 - Cookies `HttpOnly`, `SameSite=Lax`, `Path=/` y `Secure` en producción; comprobación de
   `Origin` en mutaciones cuando el navegador la envía.
-- **Rate limit en memoria** por instancia en login/registro/subida (no distribuido; suficiente
-  para una instancia, pendiente de un almacén compartido si se escala).
-- Tablas sensibles (`user_credentials`, `sessions`) con RLS activo y **sin políticas**;
+- **Rate limit compartido en Postgres** (`public.rate_limits`, upsert atómico con poda de claves
+  expiradas): login 10/10 min por IP, registro 5/10 min por IP y subida 20/h por usuario.
+  Respuestas 429 `RATE_LIMITED` con `Retry-After`.
+- **Cuotas de subida** por cuenta y globales (`lib/quotas.ts`): 50 canciones y 500 MB por cuenta;
+  1000 canciones y 8 GB en total (margen de 2 GB sobre los 10 GB gratis de R2). Se comprueban antes
+  de escribir objetos y de nuevo dentro de la transacción con `pg_advisory_xact_lock`; al exceder
+  la cuota se responde 403 `QUOTA_EXCEEDED` sin fila ni objetos residuales.
+- **Caché de datos públicos** (`lib/cached-queries.ts`, `unstable_cache`, 60 s, tag `catalog`);
+  `POST /api/songs` invalida el tag para que la canción aparezca al instante.
+- **Turnstile opcional** en login, registro y subida cuando `TURNSTILE_SECRET_KEY` está definida.
+- Tablas sensibles (`user_credentials`, `sessions`, `rate_limits`) con RLS activo y **sin políticas**;
   el resto mantiene solo políticas de lectura pública. No hay RLS de escritura con roles
   `anon`/`authenticated` porque las mutaciones pasan por rutas server-side.
 - Validación estricta de archivos (tamaño, extensión, MIME y magic bytes; SVG no se acepta como
   portada subida) y nombres de almacenamiento derivados de UUID, nunca del nombre original.
+  La subida de audio de vista previa está deshabilitada: solo se admiten `.sloopsong` y portada
+  opcional (petición multipart con `audio` → 400 `INVALID_FORM`; tamaño máximo 10 MB). Toda la
+  reproducción usa el motor nativo SLOOP sobre el `.sloopsong`.
 - SQL siempre parametrizado; respuestas de error `{ error, code }` en español; nunca se
   devuelve `password_hash`, tokens ni rutas internas.
 - Cabeceras básicas (`nosniff`, `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy`).
+- Objetos subidos a R2 con `Cache-Control: public, max-age=31536000, immutable` (portadas y
+  `.sloopsong` inmutables por UUID; reduce operaciones Class B).
+
+## Protección de cupo y abuso (Cloudflare)
+
+La app ya aplica límites propios que no dependen de Cloudflare:
+
+- Rate limit compartido en Postgres para login (10/10 min por IP), registro (5/10 min por IP) y
+  subida (20/h por usuario).
+- Cuotas de almacenamiento y canciones por cuenta y globales (ver Seguridad), configurables por
+  entorno.
+- Caché de 60 s de las consultas públicas con invalidación al subir una canción.
+- Cloudflare Turnstile opcional en login, registro y subida (si hay secreto configurado).
+- `CacheControl` inmutable en los objetos de R2.
+
+Pasos manuales en Cloudflare (no automatizados en esta fase):
+
+1. **Presupuesto / alertas de uso:** en el dashboard de Cloudflare, *Manage Account > Billing >
+   Billable Usage > Create budget alert* para recibir un aviso por email. Es solo un aviso:
+   R2 **no tiene spending cap duro**. Activa también las notificaciones de uso de R2.
+2. **Widget de Turnstile:** en *Turnstile > Add widget*, añade el hostname
+   `sloop-hub.vercel.app` (y `localhost` si quieres probar en local) y copia la site key y el
+   secret key.
+3. **Variables en Vercel:** define `NEXT_PUBLIC_TURNSTILE_SITE_KEY` y `TURNSTILE_SECRET_KEY` en
+   Production y haz **redeploy** (`NEXT_PUBLIC_*` se fija en el build).
+4. **Claves de prueba de Cloudflare para local:** Cloudflare publica site keys/secret keys de
+   prueba que siempre pasan o siempre fallan; úsalas en `.env.local` si quieres probar el flujo
+   sin crear un widget real. Con `TURNSTILE_SECRET_KEY` vacía el flujo local no cambia.
+5. **WAF / rate limiting de borde:** solo aplica con un dominio propio detrás de Cloudflare
+   (proxied). Hoy producción usa `sloop-hub.vercel.app`, sin proxy Cloudflare, así que no se
+   aplica; los límites de la app cubren ese caso.
 
 ## Estructura
 
@@ -236,13 +289,13 @@ inyectado y **verificado contra un bucket R2 real** (acceso público R2.dev): `P
 app/                       rutas App Router, páginas y route handlers (/api/auth, /api/songs, /api/media)
 components/                UI (SongCard, PlayerBar, LibraryBrowser, Modal, AuthModal, UploadForm, Header, ui…)
 context/                   PlayerProvider, ToastProvider y AuthProvider (cliente)
-lib/                       db, queries, seed, migrate, counts, storage, sloopsong, auth, upload, http, rate-limit, types, format
-lib/sloop/                 motor nativo: constants, snapshot (FUN6→worklet), firmware-audio, engine, render, wav, song-source
+lib/                       db, queries, cached-queries, seed, migrate, counts, storage, sloopsong, auth, upload, http, rate-limit, quotas, turnstile, types, format
+lib/sloop/                 motor nativo: constants, snapshot (FUN6→worklet), playback, firmware-audio, engine, render, wav, song-source
 public/sloop/              sloop-preview.wasm + preview-worklet.js (SLOOP 2.8.5, GPL-3.0-only) y NOTICE.txt
 scripts/db.ts              migrate / seed / reset (reset borra data/pglite y data/uploads)
-supabase/migrations/       0001_init.sql (esquema, índices y RLS de lectura) y 0002_auth_upload.sql (credenciales, sesiones, file_sha256)
+supabase/migrations/       0001_init.sql (esquema, índices y RLS de lectura), 0002_auth_upload.sql (credenciales, sesiones, file_sha256) y 0003_abuse_limits.sql (storage_bytes, rate_limits)
 tests/                     parser, consultas + seed + migración, storage, auth, subida/descarga
-public/                    assets demo (seeds, covers, audio, fuentes, iconos)
+public/                    assets demo (seeds, covers, fuentes, iconos, motor SLOOP)
 scripts/build_seed_assets.py  generador reproducible de assets demo
 data/                      PGlite y subidas locales en desarrollo (ignorado por git)
 .ai/                       plan, decisiones, revisión y capturas de auditoría
@@ -258,8 +311,9 @@ data/                      PGlite y subidas locales en desarrollo (ignorado por 
   timeout de función 300 s).
 - **Variables en Vercel Production (solo nombres):** `DATABASE_URL` (Transaction pooler de
   Supabase, puerto **6543**, con `max_pipeline: 1` en `lib/db.ts`), `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`,
-  `R2_SECRET_ACCESS_KEY`, `R2_PUBLIC_BASE_URL` y
-  `NEXT_PUBLIC_SITE_URL=https://sloop-hub.vercel.app`. No se define `COOKIE_SECURE=false` en
+  `R2_SECRET_ACCESS_KEY`, `R2_PUBLIC_BASE_URL`, `NEXT_PUBLIC_SITE_URL=https://sloop-hub.vercel.app` y,
+  cuando se active Turnstile, `TURNSTILE_SECRET_KEY` y `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (las
+  cuotas `QUOTA_*` son opcionales: sin ellas rigen los valores por defecto). No se define `COOKIE_SECURE=false` en
   producción: en HTTPS la cookie es `Secure` por defecto. Los cambios de variables requieren
   redeploy para aplicarse.
 - **Estado verificado (2026-12-29):** fase 3 desplegada y verificada en producción
@@ -289,8 +343,8 @@ data/                      PGlite y subidas locales en desarrollo (ignorado por 
   que la obra combinada se distribuye bajo GPL-3.0-only (`LICENSE`, `THIRD_PARTY.md`,
   `public/sloop/NOTICE.txt`). El decodificador FUN6 (`lib/sloopsong.ts`), el adaptador y la UI son
   código propio. Ver `docs/sloop-integration.md`.
-- La ficha reproduce el `.sloopsong` con el motor nativo. Los MP3 de vista previa de las semillas
-  son una síntesis aproximada y solo se usan como respaldo si el archivo no se puede abrir.
+- Toda la reproducción usa el `.sloopsong` con el motor nativo; no hay MP3 de vista previa. Si el
+  archivo no se puede abrir, la ficha muestra el error y el enlace de descarga.
 - El motor nativo exige un `AudioContext` a 44,1 kHz (si el dispositivo no lo ofrece, muestra un
   error claro). El WASM no incluye samples de usuario, banco FM6 ni kits SYN (no viajan en
   `.sloopsong`).

@@ -34,7 +34,6 @@ interface SongRow {
   pattern_length: number;
   file_url: string;
   cover_url: string | null;
-  audio_url: string | null;
   created_at: Date | string;
   username: string;
   display_name: string;
@@ -59,7 +58,7 @@ interface ListRow {
 const SONG_SELECT = `
   SELECT s.id::text AS id, s.slug, s.title, s.genre, s.description, s.tags, s.bpm,
          s.musical_key, s.duration_sec, s.firmware, s.format_version, s.sections,
-         s.tracks, s.pattern_length, s.file_url, s.cover_url, s.audio_url, s.created_at,
+         s.tracks, s.pattern_length, s.file_url, s.cover_url, s.created_at,
          p.username, p.display_name, p.avatar_seed,
          (SELECT COUNT(*)::int FROM public.likes l WHERE l.song_id = s.id) AS likes
   FROM public.songs s
@@ -127,8 +126,6 @@ function toSongSummary(row: SongRow): SongSummary {
     durationSec: Number(row.duration_sec),
     firmware: row.firmware,
     coverUrl: row.cover_url,
-    audioUrl: row.audio_url,
-    hasAudio: row.audio_url !== null,
     likes: Number(row.likes) || 0,
     createdAt: iso(row.created_at),
     tags: asStringArray(row.tags),
@@ -187,11 +184,6 @@ function buildSongWhere(filters: SongFilters): { sql: string; params: unknown[] 
   }
   if (filters.firmware) {
     clauses.push(`s.firmware = ${add(filters.firmware)}`);
-  }
-  if (filters.hasAudio === true) {
-    clauses.push('s.audio_url IS NOT NULL');
-  } else if (filters.hasAudio === false) {
-    clauses.push('s.audio_url IS NULL');
   }
 
   return { sql: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };

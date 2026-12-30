@@ -63,7 +63,7 @@ export class SloopEngine {
     }
     let ctx: AudioContext;
     try {
-      ctx = new AudioContext({ sampleRate: 44100, latencyHint: 'interactive' });
+      ctx = new globalThis.AudioContext({ sampleRate: 44100, latencyHint: 'interactive' });
     } catch {
       throw new Error('El motor SLOOP necesita audio a 44,1 kHz y este dispositivo no lo ofrece.');
     }
@@ -83,7 +83,7 @@ export class SloopEngine {
         throw new Error('El motor SLOOP descargado no es válido (contiene imports inesperados).');
       }
       await ctx.audioWorklet.addModule('/sloop/preview-worklet.js');
-      const node = new AudioWorkletNode(ctx, 'sloop-preview', {
+      const node = new globalThis.AudioWorkletNode(ctx, 'sloop-preview', {
         numberOfInputs: 0,
         numberOfOutputs: 1,
         outputChannelCount: [2],

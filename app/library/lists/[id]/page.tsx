@@ -3,14 +3,13 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import SongCard from '@/components/SongCard';
 import { Avatar, EmptyPanel, Icon } from '@/components/ui';
-import { getDb } from '@/lib/db';
-import { getPublicListById } from '@/lib/queries';
+import { getCachedPublicListById } from '@/lib/cached-queries';
 
 export const dynamic = 'force-dynamic';
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const { id } = await params;
-  const data = await getPublicListById(await getDb(), id);
+  const data = await getCachedPublicListById(id);
   if (!data) return { title: 'Lista no encontrada' };
   return {
     title: data.list.name,
@@ -20,7 +19,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 
 export default async function ListDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const data = await getPublicListById(await getDb(), id);
+  const data = await getCachedPublicListById(id);
   if (!data) notFound();
   const { list, songs } = data;
 

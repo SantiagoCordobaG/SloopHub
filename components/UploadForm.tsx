@@ -5,15 +5,16 @@ import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type FormE
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { GENRES } from '@/lib/types';
+import TurnstileWidget from './TurnstileWidget';
 import { Icon } from './ui';
 
 const MAX_SLOPSONG_BYTES = 6 * 1024 * 1024;
 const MAX_COVER_BYTES = 3 * 1024 * 1024;
-const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
 const MAX_DESCRIPTION = 500;
 const MAX_TAGS = 6;
 const MAX_TAG_LENGTH = 24;
 const COVER_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() ?? '';
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -65,16 +66,15 @@ export default function UploadForm() {
   const [description, setDescription] = useState('');
   const [tagsRaw, setTagsRaw] = useState('');
   const [cover, setCover] = useState<File | null>(null);
-  const [audio, setAudio] = useState<File | null>(null);
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
-  const [audioPreview, setAudioPreview] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
-  const audioInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!cover) {
@@ -85,16 +85,6 @@ export default function UploadForm() {
     setCoverPreview(url);
     return () => URL.revokeObjectURL(url);
   }, [cover]);
-
-  useEffect(() => {
-    if (!audio) {
-      setAudioPreview(null);
-      return;
-    }
-    const url = URL.createObjectURL(audio);
-    setAudioPreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [audio]);
 
   const tags = useMemo(() => parseTags(tagsRaw), [tagsRaw]);
 
@@ -163,9 +153,6 @@ export default function UploadForm() {
       if (cover.size > MAX_COVER_BYTES) return 'La portada no puede superar los 3 MB.';
       if (cover.type && !COVER_TYPES.includes(cover.type)) return 'La portada debe ser JPEG, PNG o WebP.';
     }
-    if (audio && audio.size > MAX_AUDIO_BYTES) {
-      return 'El audio de vista previa no puede superar los 15 MB.';
-    }
     return null;
   };
 
@@ -178,6 +165,15 @@ export default function UploadForm() {
       setError(problem);
       return;
     }
+    if (TURNSTILE_SITE_KEY && !turnstileToken) {
+      setError('Completa la verificación anti-bots.');
+      return;
+    }
+
+    const resetTurnstile = () => {
+      setTurnstileToken(null);
+      setAttempt((n) => n + 1);
+    };
 
     const formData = new FormData();
     formData.append('file', file);
@@ -186,7 +182,7 @@ export default function UploadForm() {
     formData.append('description', description.trim());
     if (tags.length > 0) formData.append('tags', tags.join(','));
     if (cover) formData.append('cover', cover);
-    if (audio) formData.append('audio', audio);
+    if (turnstileToken) formData.append('turnstileToken', turnstileToken);
 
     setSubmitting(true);
     try {
@@ -199,6 +195,7 @@ export default function UploadForm() {
         });
       } catch {
         setError('No se pudo conectar con el servidor');
+        resetTurnstile();
         return;
       }
 
@@ -209,6 +206,7 @@ export default function UploadForm() {
             ? data.error
             : 'Tu sesión ha caducado. Entra de nuevo para subir la canción.';
         setError(message);
+        resetTurnstile();
         openAuth('login');
         return;
       }
@@ -218,12 +216,14 @@ export default function UploadForm() {
             ? data.error
             : `No se pudo subir la canción (error ${response.status}).`;
         setError(message);
+        resetTurnstile();
         return;
       }
       const song = isRecord(data) && isRecord(data.song) ? data.song : null;
       const url = song && typeof song.url === 'string' ? song.url : null;
       if (!url) {
         setError('Respuesta inesperada del servidor');
+        resetTurnstile();
         return;
       }
       toast('Canción publicada', 'success');
@@ -386,47 +386,17 @@ export default function UploadForm() {
               </div>
             )}
           </div>
-          <div className="field">
-            <label htmlFor={`${uid}-audio`}>Audio de vista previa (opcional)</label>
-            <input
-              ref={audioInputRef}
-              id={`${uid}-audio`}
-              name="audio"
-              type="file"
-              accept="audio/mpeg,audio/ogg,audio/wav,audio/mp4,.mp3,.ogg,.wav,.m4a"
-              onChange={(event) => {
-                setAudio(event.target.files?.[0] ?? null);
-                setError(null);
-              }}
-            />
-            <p className="field__hint">MP3, OGG, WAV o M4A · máx. 15 MB.</p>
-            {audio && (
-              <div className="chosen-audio">
-                <span className="chosen-audio__name">{audio.name}</span>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={() => {
-                    setAudio(null);
-                    if (audioInputRef.current) audioInputRef.current.value = '';
-                  }}
-                  aria-label="Quitar audio"
-                >
-                  <Icon name="xmark" size={16} />
-                </button>
-                {audioPreview && <audio controls src={audioPreview} preload="metadata" />}
-              </div>
-            )}
-          </div>
         </div>
 
         <p className="form-help">
           <Icon name="info" size={16} />
           <span>
-            La ficha reproduce el <code>.sloopsong</code> con el motor nativo SLOOP en el navegador. El audio de vista
-            previa es opcional: adjúntalo solo si quieres una vista previa MP3 adicional.
+            La ficha reproduce el <code>.sloopsong</code> con el motor nativo SLOOP en el navegador; no hace falta
+            subir ningún archivo adicional.
           </span>
         </p>
+
+        <TurnstileWidget key={attempt} action="upload" onToken={setTurnstileToken} />
 
         {error && (
           <div className="form-error form-error--panel" role="alert">
@@ -466,10 +436,6 @@ export default function UploadForm() {
             <span>
               Portada opcional JPEG, PNG o WebP ≤ 3 MB y mínimo 200×200 px; se convierte automáticamente a WebP de 600×600 px como máximo para reducir su peso. Si falta, se genera una portada propia con el color del género.
             </span>
-          </li>
-          <li>
-            <Icon name="checkmark" size={14} />
-            <span>Audio de vista previa opcional MP3, OGG, WAV o M4A ≤ 15 MB.</span>
           </li>
           <li>
             <Icon name="info" size={14} />

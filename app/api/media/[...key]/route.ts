@@ -28,7 +28,7 @@ export async function GET(
   try {
     const { key: segments } = await context.params;
     const key = Array.isArray(segments) ? segments.join('/') : '';
-    if (!key.startsWith('covers/') && !key.startsWith('audio/')) {
+    if (!key.startsWith('covers/')) {
       return jsonError(404, 'Archivo no encontrado', 'MEDIA_NOT_FOUND');
     }
     if (!isValidObjectKey(key)) {

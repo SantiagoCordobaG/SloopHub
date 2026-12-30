@@ -1,7 +1,10 @@
 /**
- * Rate limit en memoria por clave (p. ej. IP). Suficiente para desarrollo y
- * una sola instancia; el mapa se poda para no crecer sin control.
+ * Rate limit compartido en Postgres (tabla `public.rate_limits`): ventana
+ * fija con upsert atómico y reloj inyectable para tests. Sin estado en
+ * memoria: varias instancias contra la misma BD comparten el contador.
  */
+import type { Db } from './db';
+
 export interface RateLimiterOptions {
   /** Máximo de intentos permitidos por ventana. */
   limit: number;
@@ -9,8 +12,6 @@ export interface RateLimiterOptions {
   windowMs: number;
   /** Reloj inyectable para tests (por defecto `Date.now`). */
   now?: () => number;
-  /** Máximo de claves guardadas simultáneamente (por defecto 1000). */
-  maxKeys?: number;
 }
 
 export interface RateLimitResult {
@@ -19,58 +20,42 @@ export interface RateLimitResult {
 }
 
 export interface RateLimiter {
-  check(key: string): RateLimitResult;
+  check(key: string): Promise<RateLimitResult>;
 }
 
-interface Hit {
-  count: number;
-  resetAt: number;
-}
-
-export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
+export function createDbRateLimiter(db: Db, options: RateLimiterOptions): RateLimiter {
   const { limit, windowMs } = options;
   if (!Number.isInteger(limit) || limit < 1) {
-    throw new Error('createRateLimiter: `limit` debe ser un entero positivo');
+    throw new Error('createDbRateLimiter: `limit` debe ser un entero positivo');
   }
   if (!Number.isFinite(windowMs) || windowMs <= 0) {
-    throw new Error('createRateLimiter: `windowMs` debe ser positivo');
+    throw new Error('createDbRateLimiter: `windowMs` debe ser positivo');
   }
   const now = options.now ?? (() => Date.now());
-  const maxKeys = options.maxKeys ?? 1000;
-  const hits = new Map<string, Hit>();
-
-  function prune(current: number): void {
-    for (const [key, hit] of hits) {
-      if (hit.resetAt <= current) hits.delete(key);
-    }
-    // Si aun así se supera el tope, se descartan las claves más antiguas.
-    for (const key of hits.keys()) {
-      if (hits.size < maxKeys) break;
-      hits.delete(key);
-    }
-  }
 
   return {
-    check(key: string): RateLimitResult {
+    async check(key: string): Promise<RateLimitResult> {
       const current = now();
-      let hit = hits.get(key);
-      if (hit && hit.resetAt <= current) {
-        hits.delete(key);
-        hit = undefined;
-      }
-      if (!hit) {
-        if (hits.size >= 64 || hits.size >= maxKeys) prune(current);
-        hit = { count: 0, resetAt: current + windowMs };
-        hits.set(key, hit);
-      }
-      if (hit.count >= limit) {
-        const remainingMs = hit.resetAt - current;
+      const row = await db.one<{ count: number; reset_at: number | string }>(
+        `INSERT INTO public.rate_limits AS rl (key, count, reset_at)
+         VALUES ($1, 1, $2)
+         ON CONFLICT (key) DO UPDATE SET
+           count = CASE WHEN rl.reset_at <= $3 THEN 1 ELSE rl.count + 1 END,
+           reset_at = CASE WHEN rl.reset_at <= $3 THEN $2 ELSE rl.reset_at END
+         RETURNING rl.count, rl.reset_at`,
+        [key, current + windowMs, current],
+      );
+      // Limpieza de claves expiradas (índice por reset_at).
+      await db.query('DELETE FROM public.rate_limits WHERE reset_at <= $1', [current]);
+
+      const count = Number(row?.count ?? 0);
+      const resetAt = Number(row?.reset_at ?? current + windowMs);
+      if (count > limit) {
         return {
           allowed: false,
-          retryAfterSec: Math.max(1, Math.ceil(remainingMs / 1000)),
+          retryAfterSec: Math.max(1, Math.ceil((resetAt - current) / 1000)),
         };
       }
-      hit.count += 1;
       return { allowed: true, retryAfterSec: 0 };
     },
   };

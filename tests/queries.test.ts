@@ -96,7 +96,7 @@ test('listSongs: filtro de género Techno = 2', async () => {
   assert.deepEqual(slugs(res.items), ['rumble-machine', 'techno01']);
 });
 
-test('listSongs: filtros BPM, firmware y hasAudio', async () => {
+test('listSongs: filtros BPM y firmware', async () => {
   const fast = await listSongs(db, { bpmMin: 130 });
   assert.equal(fast.total, 3);
   assert.deepEqual(slugs(fast.items), ['dreamline', 'rumble-machine', 'techno01']);
@@ -107,12 +107,6 @@ test('listSongs: filtros BPM, firmware y hasAudio', async () => {
 
   const firmware = await listSongs(db, { firmware: 'FELUCCA SLOOP 2.8.5' });
   assert.equal(firmware.total, 3);
-
-  const withAudio = await listSongs(db, { hasAudio: true });
-  assert.equal(withAudio.total, 12);
-  assert.ok(withAudio.items.every((s) => s.hasAudio && s.audioUrl !== null));
-  const withoutAudio = await listSongs(db, { hasAudio: false });
-  assert.equal(withoutAudio.total, 0);
 });
 
 test('listSongs: orden popular/newest, paginación y límite máximo 60', async () => {
@@ -153,8 +147,6 @@ test('getSongBySlug: ficha techno01 con BPM, secciones, pistas, likes y creador'
     ['ANALOG', 'GRAIN', 'SAMPLE', 'DRUMS'],
   );
   assert.equal(song.likes, 5);
-  assert.equal(song.hasAudio, true);
-  assert.equal(song.audioUrl, '/audio/techno01.mp3');
   assert.equal(song.coverUrl, '/covers/techno01.webp');
   assert.equal(song.downloadUrl, '/api/songs/techno01/download');
   assert.deepEqual(song.creator, {

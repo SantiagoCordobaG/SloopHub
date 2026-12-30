@@ -80,10 +80,6 @@ export default function SongSidebar({
             ))}
           </select>
         </div>
-        <label className="checkrow checkrow--filter">
-          <input type="checkbox" name="preview" value="1" />
-          <span>Con vista previa</span>
-        </label>
         <button type="submit" className="btn btn--outline btn--block btn--sm">
           <Icon name="funnel" size={14} /> Ver en biblioteca
         </button>

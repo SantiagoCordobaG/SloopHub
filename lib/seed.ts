@@ -28,7 +28,6 @@ export interface ManifestSong {
   createdAt: string;
   file: string;
   cover: string;
-  audio: string;
   durationSec: number;
   real: boolean;
   likes: string[];
@@ -140,11 +139,11 @@ export async function seedDatabase(
         `INSERT INTO public.songs (
            id, slug, title, creator_id, genre, description, tags, bpm, musical_key,
            duration_sec, firmware, format_version, sections, tracks, pattern_length,
-           file_url, file_bytes, file_crc, file_sha256, cover_url, audio_url, created_at
+           file_url, file_bytes, file_crc, file_sha256, cover_url, created_at
          ) VALUES (
            $1, $2, $3, $4, $5, $6, $7::text[], $8, $9,
            $10, $11, $12, $13::jsonb, $14::jsonb, $15,
-           $16, $17, $18, $19, $20, $21, $22
+           $16, $17, $18, $19, $20, $21
          )`,
         [
           id,
@@ -167,7 +166,6 @@ export async function seedDatabase(
           project.crc32,
           fileSha256,
           song.cover ? toPublicUrl(song.cover) : null,
-          song.audio ? toPublicUrl(song.audio) : null,
           song.createdAt,
         ],
       );

@@ -65,13 +65,13 @@ export default function LibraryBrowser({ initialParams, initialData, facets, lis
     setP((prev) => ({ ...DEFAULT_LIBRARY_PARAMS, view: prev.view }));
   }, []);
 
-  const { q, genre, bpmMin, bpmMax, firmware, preview, sort, browse, view } = p;
+  const { q, genre, bpmMin, bpmMax, firmware, sort, browse, view } = p;
   const data = initialData;
   const displayed = data.items;
   const genres = data.genres.length > 0 ? data.genres : facets.genres;
   const firmwares = data.firmwares.length > 0 ? data.firmwares : facets.firmwares;
   const browseLabel = browse === 'trending' ? 'TRENDING' : browse === 'newest' ? 'NEW RELEASES' : 'ALL SONGS';
-  const hasActiveFilters = Boolean(q || genre || bpmMin || bpmMax || firmware || preview);
+  const hasActiveFilters = Boolean(q || genre || bpmMin || bpmMax || firmware);
   const countLabel = `${data.total} ${data.total === 1 ? 'canción' : 'canciones'}`;
 
   const renderFilters = (prefix: string) => (
@@ -175,14 +175,6 @@ export default function LibraryBrowser({ initialParams, initialData, facets, lis
             ))}
           </select>
         </div>
-        <label className="checkrow checkrow--filter">
-          <input
-            type="checkbox"
-            checked={preview}
-            onChange={(e) => patch({ preview: e.target.checked, browse: 'all' })}
-          />
-          <span>Con vista previa</span>
-        </label>
         <button type="button" className="btn btn--outline btn--block btn--sm" onClick={clearFilters}>
           <Icon name="funnel" size={14} /> Limpiar filtros
         </button>

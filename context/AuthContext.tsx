@@ -31,12 +31,14 @@ export type AuthResult = { ok: true } | { ok: false; error: string };
 export interface LoginInput {
   username: string;
   password: string;
+  turnstileToken?: string;
 }
 
 export interface RegisterInput {
   username: string;
   displayName: string;
   password: string;
+  turnstileToken?: string;
 }
 
 interface AuthContextValue {
@@ -158,10 +160,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(
     async (input: LoginInput): Promise<AuthResult> => {
-      const result = await postJson('/api/auth/login', {
+      const body: Record<string, string> = {
         username: input.username,
         password: input.password,
-      });
+      };
+      if (input.turnstileToken) body.turnstileToken = input.turnstileToken;
+      const result = await postJson('/api/auth/login', body);
       if (!result.ok) return result;
       setUser(result.user);
       setStatus('authenticated');
@@ -175,11 +179,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const register = useCallback(
     async (input: RegisterInput): Promise<AuthResult> => {
-      const result = await postJson('/api/auth/register', {
+      const body: Record<string, string> = {
         username: input.username,
         displayName: input.displayName,
         password: input.password,
-      });
+      };
+      if (input.turnstileToken) body.turnstileToken = input.turnstileToken;
+      const result = await postJson('/api/auth/register', body);
       if (!result.ok) return result;
       setUser(result.user);
       setStatus('authenticated');

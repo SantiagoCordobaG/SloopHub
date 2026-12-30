@@ -1,8 +1,7 @@
 import type { Metadata } from 'next';
 import LibraryBrowser from '@/components/LibraryBrowser';
-import { getDb } from '@/lib/db';
 import { filtersFromParams, parseLibraryParams, type SearchParamsRecord } from '@/lib/library-params';
-import { getLibraryFacets, getPublicLists, listSongs } from '@/lib/queries';
+import { getCachedLibraryFacets, getCachedListSongs, getCachedPublicLists } from '@/lib/cached-queries';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,11 +17,10 @@ export default async function LibraryPage({
 }) {
   const sp = await searchParams;
   const params = parseLibraryParams(sp);
-  const db = await getDb();
   const [data, lists, facets] = await Promise.all([
-    listSongs(db, filtersFromParams(params)),
-    getPublicLists(db),
-    getLibraryFacets(db),
+    getCachedListSongs(filtersFromParams(params)),
+    getCachedPublicLists(),
+    getCachedLibraryFacets(),
   ]);
 
   return <LibraryBrowser initialParams={params} initialData={data} facets={facets} lists={lists} />;

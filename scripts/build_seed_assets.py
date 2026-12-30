@@ -7,11 +7,10 @@ Salidas (todas dentro de public/):
   - seeds/<slug>.sloopsong : derivados del archivo real public/sample/techno01.sloopsong
     (BPM y transposición opcional en las pistas de synth; FNV-1a, CRC32 y base64 recalculados)
   - covers/<slug>.webp     : portadas 600x600 generadas con PIL + Terminus Bold
-  - audio/<slug>.mp3       : vista previa web aproximada (mono, 96 kbps, 16 compases)
-  - seed-manifest.json     : metadatos deterministas que consume server/seed.ts
+  - seed-manifest.json     : metadatos deterministas que consume lib/seed.ts
 
-Los datos demo son ficticios. Las vistas previas son una síntesis web aproximada de los
-patrones del .sloopsong, NO el motor FM-1 ni el sonido real del hardware.
+Los datos demo son ficticios. Las canciones se reproducen en SloopHub con el motor nativo
+SLOOP a partir de los archivos .sloopsong.
 """
 
 from __future__ import annotations
@@ -23,13 +22,9 @@ import json
 import math
 import random
 import struct
-import subprocess
-import tempfile
-import wave
 import zlib
 from pathlib import Path
 
-import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -186,8 +181,6 @@ ENGINE_NAMES = ["ANALOG", "DIGITAL", "PHASE", "LOFI", "SAMPLE", "VOICE", "TRIO",
 NSTEP = 64
 TRACK_BASE = 76
 TRACK_SIZE = 934
-SAMPLE_RATE = 22050
-
 
 # --------------------------------------------------------------------------- #
 # .sloopsong                                                                  #
@@ -356,191 +349,6 @@ def build_cover(spec: dict, out: Path) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Vista previa de audio                                                       #
-# --------------------------------------------------------------------------- #
-
-def midi_to_hz(note: int) -> float:
-    return 440.0 * (2.0 ** ((note - 69) / 12.0))
-
-
-def render_track(raw: bytes, track_idx: int, seconds: float, bpm: float, genre: str) -> np.ndarray:
-    total_samples = int(seconds * SAMPLE_RATE)
-    out = np.zeros(total_samples, dtype=np.float64)
-    base = TRACK_BASE + track_idx * TRACK_SIZE
-    track_len = max(1, min(NSTEP, struct.unpack_from("<h", raw, base + 29 * 2)[0]))
-    engine_idx = raw[base + 132]
-    step_samples = int((60.0 / bpm / 4.0) * SAMPLE_RATE)
-    total_steps = int(math.ceil(seconds / (60.0 / bpm / 4.0)))
-    is_drums = track_idx == 3
-
-    soft = genre in ("Lo-Fi", "Ambient")
-    long_tail = genre in ("Ambient", "Progressive", "Trance")
-
-    for gstep in range(total_steps):
-        s = gstep % track_len
-        off = base + 134 + s * 10
-        start = gstep * step_samples
-        if start >= total_samples:
-            break
-
-        if is_drums:
-            on = struct.unpack_from("<H", raw, off)[0]
-            if on == 0:
-                continue
-            levels = raw[off + 2 : off + 6]
-            for lane in range(16):
-                if not (on & (1 << lane)):
-                    continue
-                lvl = levels[lane % 4] if lane < 4 else 1
-                gain = 0.5 + 0.18 * lvl
-                hit, length = drum_hit(lane, genre)
-                n = min(length, total_samples - start)
-                out[start : start + n] += hit[:n] * gain * 0.42
-            continue
-
-        n_notes = raw[off + 4]
-        if n_notes == 0:
-            continue
-        vel = raw[off + 7] / 127.0
-        vel = 0.35 + 0.65 * vel
-        # Duración según pista y género
-        if track_idx == 0:
-            dur_steps = 2.4 if not long_tail else 4.0
-        elif track_idx == 2:
-            dur_steps = 5.0
-        else:
-            dur_steps = 1.6 if not long_tail else 4.0
-        note_len = int(step_samples * dur_steps)
-        n = min(note_len, total_samples - start)
-        if n <= 0:
-            continue
-        t = np.arange(n, dtype=np.float64) / SAMPLE_RATE
-        for k in range(min(n_notes, 4)):
-            note = raw[off + k]
-            if note == 0:
-                continue
-            freq = midi_to_hz(note)
-            attack = 0.004 if not soft else 0.035
-            if long_tail and track_idx == 2:
-                attack = 0.08
-            env_attack = np.clip(t / attack, 0.0, 1.0)
-            decay = 2.2 if track_idx == 0 else 1.2 if track_idx == 1 else 0.7
-            env = env_attack * np.exp(-t * decay / max(dur_steps, 1.0))
-            if long_tail and track_idx == 2:
-                env = env_attack * np.exp(-t * 0.35)
-            phase = 2.0 * np.pi * freq * t
-            kind = engine_idx if not soft else 4
-            if genre == "Synthwave" and track_idx == 1:
-                phase = phase + 0.004 * freq * np.sin(2 * np.pi * 5.5 * t)
-            if kind in (0, 9):  # ANALOG / FM6: diente de sierra suave
-                wave_f = (2.0 / np.pi) * np.arctan(np.tan(phase / 2.0))
-            elif kind in (1, 2):  # DIGITAL / PHASE: cuadrada
-                wave_f = np.tanh(np.sin(phase) * 3.0)
-            elif kind == 8:  # GRAIN: seno + octava
-                wave_f = 0.7 * np.sin(phase) + 0.25 * np.sin(2 * phase)
-            elif kind == 4:  # SAMPLE: triángulo
-                wave_f = (2.0 / np.pi) * np.arcsin(np.sin(phase))
-            elif kind in (11,):  # NOISE
-                wave_f = rng_noise(n)
-            else:
-                wave_f = np.sin(phase) + 0.3 * np.sin(2 * phase)
-            if soft:
-                wave_f = np.tanh(wave_f * 0.6)
-            gain = {0: 0.34, 1: 0.26, 2: 0.2}.get(track_idx, 0.2)
-            # Reparte el volumen entre notas del acorde
-            out[start : start + n] += wave_f * env * (vel * gain / max(1, min(n_notes, 4)) ** 0.6)
-    return out
-
-
-def rng_noise(n: int) -> np.ndarray:
-    rng = np.random.default_rng(1234)
-    return rng.standard_normal(n)
-
-
-def drum_hit(lane: int, genre: str) -> tuple[np.ndarray, int]:
-    if lane == 0 or lane == 1:  # kick
-        dur = 0.26 if genre in ("Techno", "Electro", "House") else 0.2
-        n = int(dur * SAMPLE_RATE)
-        t = np.arange(n) / SAMPLE_RATE
-        freq = 45 + 110 * np.exp(-t * 28)
-        phase = 2 * np.pi * np.cumsum(freq) / SAMPLE_RATE
-        env = np.exp(-t * 14)
-        return np.sin(phase) * env * 0.9, n
-    if lane == 3 or lane == 2:  # clap / snare
-        n = int(0.16 * SAMPLE_RATE)
-        t = np.arange(n) / SAMPLE_RATE
-        rng = np.random.default_rng(11 + lane)
-        noise = rng.standard_normal(n)
-        noise = np.diff(noise, prepend=0.0) * 0.45
-        env = np.exp(-t * 28)
-        burst = np.ones(n)
-        for b in (0.012, 0.035):
-            idx = int(b * SAMPLE_RATE)
-            burst[idx : idx + 400] += 0.8
-        return noise * env * burst * 0.8, n
-    if lane == 4 or lane == 5 or lane >= 8:  # hats / percusión
-        dur = 0.03 if lane == 4 else 0.14 if lane == 5 else 0.07
-        n = int(dur * SAMPLE_RATE)
-        t = np.arange(n) / SAMPLE_RATE
-        rng = np.random.default_rng(100 + lane)
-        noise = rng.standard_normal(n)
-        noise = np.diff(noise, prepend=0.0)
-        env = np.exp(-t * (90 if lane == 4 else 26))
-        return noise * env * 0.55, n
-    # toms, conga, cowbell, etc.
-    n = int(0.18 * SAMPLE_RATE)
-    t = np.arange(n) / SAMPLE_RATE
-    freq = 120 + (lane * 37) % 240
-    env = np.exp(-t * 20)
-    return np.sin(2 * np.pi * freq * t) * env * 0.6 + np.random.default_rng(lane).standard_normal(n) * env * 0.08, n
-
-
-def build_audio(raw: bytes, spec: dict, out: Path) -> float:
-    bpm = spec["bpm"]
-    bar_sec = 4 * 60.0 / bpm
-    seconds = min(bar_sec * 16, 60.0)
-    total_samples = int(seconds * SAMPLE_RATE)
-    mix = np.zeros(total_samples, dtype=np.float64)
-    for track_idx in range(4):
-        track = render_track(raw, track_idx, seconds, bpm, spec["genre"])
-        n = min(len(track), total_samples)
-        mix[:n] += track[:n]
-
-    # Pequeño eco para géneros espaciales
-    if spec["genre"] in ("Trance", "Ambient", "Progressive", "Synthwave"):
-        delay = int(SAMPLE_RATE * (60.0 / bpm) * 0.75)
-        echo = np.zeros_like(mix)
-        echo[delay:] = mix[:-delay] * 0.22
-        mix += echo
-
-    peak = float(np.max(np.abs(mix))) if total_samples else 0.0
-    if peak > 0:
-        mix = mix / peak * 0.9
-    mix = np.tanh(mix * 1.05) * 0.94
-
-    fade_in = int(0.02 * SAMPLE_RATE)
-    fade_out = int(0.25 * SAMPLE_RATE)
-    mix[:fade_in] *= np.linspace(0, 1, fade_in)
-    mix[-fade_out:] *= np.linspace(1, 0, fade_out)
-
-    pcm = np.clip(mix * 32767.0, -32768, 32767).astype("<i2")
-    with tempfile.TemporaryDirectory() as tmp:
-        wav_path = Path(tmp) / "preview.wav"
-        with wave.open(str(wav_path), "wb") as wf:
-            wf.setnchannels(1)
-            wf.setsampwidth(2)
-            wf.setframerate(SAMPLE_RATE)
-            wf.writeframes(pcm.tobytes())
-        out.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(
-            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav_path),
-             "-ac", "1", "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "96k", str(out)],
-            check=True,
-        )
-    return round(seconds, 2)
-
-
-# --------------------------------------------------------------------------- #
 # Main                                                                        #
 # --------------------------------------------------------------------------- #
 
@@ -548,10 +356,9 @@ def main() -> None:
     sample_doc = load_sample()
     (PUBLIC / "seeds").mkdir(parents=True, exist_ok=True)
     (PUBLIC / "covers").mkdir(parents=True, exist_ok=True)
-    (PUBLIC / "audio").mkdir(parents=True, exist_ok=True)
 
     manifest: dict = {
-        "description": "Datos demo ficticios de SloopHub. Las vistas previas de audio son una síntesis web aproximada del patrón, no el motor FM-1.",
+        "description": "Datos demo ficticios de SloopHub. Las canciones se reproducen con el motor nativo SLOOP a partir de los archivos .sloopsong.",
         "users": [
             {"username": u[0], "displayName": u[1], "bio": u[2], "createdAt": u[3]}
             for u in USERS
@@ -569,8 +376,7 @@ def main() -> None:
         cover_path = PUBLIC / "covers" / f"{spec['slug']}.webp"
         build_cover(spec, cover_path)
 
-        audio_path = PUBLIC / "audio" / f"{spec['slug']}.mp3"
-        duration = build_audio(raw, spec, audio_path)
+        duration = round(min((4 * 60.0 / spec['bpm']) * 16, 60.0), 2)
 
         manifest["songs"].append(
             {
@@ -585,7 +391,6 @@ def main() -> None:
                 "createdAt": spec["createdAt"],
                 "file": f"public/seeds/{spec['slug']}.sloopsong",
                 "cover": f"public/covers/{spec['slug']}.webp",
-                "audio": f"public/audio/{spec['slug']}.mp3",
                 "durationSec": duration,
                 "real": bool(spec.get("real")),
                 "likes": spec["likes"],
@@ -599,7 +404,7 @@ def main() -> None:
                     "createdAt": f"2026-12-28T{10 + (i % 12):02d}:{(i * 7) % 60:02d}:00.000Z",
                 }
             )
-        print(f"[seed-assets] {spec['slug']}: {seed_path.stat().st_size} B, {cover_path.stat().st_size} B cover, {audio_path.stat().st_size} B audio, {duration}s")
+        print(f"[seed-assets] {spec['slug']}: {seed_path.stat().st_size} B, {cover_path.stat().st_size} B cover, {duration}s")
 
     manifest["lists"] = LISTS
     (PUBLIC / "seed-manifest.json").write_text(

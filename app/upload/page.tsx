@@ -4,7 +4,7 @@ import UploadForm from '@/components/UploadForm';
 export const metadata: Metadata = {
   title: 'Subir canción',
   description:
-    'Sube tu proyecto .sloopsong a SloopHub con tu cuenta: portada y audio de vista previa opcionales, y descarga exacta del archivo original.',
+    'Sube tu proyecto .sloopsong a SloopHub con tu cuenta: portada opcional y descarga exacta del archivo original.',
 };
 
 export default function UploadPage() {

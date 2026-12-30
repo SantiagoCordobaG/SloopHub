@@ -1,5 +1,5 @@
 {
-  "description": "Datos demo ficticios de SloopHub. Las vistas previas de audio son una síntesis web aproximada del patrón, no el motor FM-1.",
+  "description": "Datos demo ficticios de SloopHub. Las canciones se reproducen con el motor nativo SLOOP a partir de los archivos .sloopsong.",
   "users": [
     {
       "username": "santi_c",
@@ -67,7 +67,6 @@
       "createdAt": "2026-12-28T20:15:00.000Z",
       "file": "public/seeds/techno01.sloopsong",
       "cover": "public/covers/techno01.webp",
-      "audio": "public/audio/techno01.mp3",
       "durationSec": 29.09,
       "real": true,
       "likes": [
@@ -94,8 +93,7 @@
       "createdAt": "2026-12-27T18:40:00.000Z",
       "file": "public/seeds/neon-circuit.sloopsong",
       "cover": "public/covers/neon-circuit.webp",
-      "audio": "public/audio/neon-circuit.mp3",
-      "durationSec": 30.0,
+      "durationSec": 30,
       "real": false,
       "likes": [
         "santi_c",
@@ -120,7 +118,6 @@
       "createdAt": "2026-12-22T21:05:00.000Z",
       "file": "public/seeds/afterglow.sloopsong",
       "cover": "public/covers/afterglow.webp",
-      "audio": "public/audio/afterglow.mp3",
       "durationSec": 36.92,
       "real": false,
       "likes": [
@@ -148,7 +145,6 @@
       "createdAt": "2026-12-18T23:30:00.000Z",
       "file": "public/seeds/midnight-static.sloopsong",
       "cover": "public/covers/midnight-static.webp",
-      "audio": "public/audio/midnight-static.mp3",
       "durationSec": 43.64,
       "real": false,
       "likes": [
@@ -174,8 +170,7 @@
       "createdAt": "2026-12-12T05:20:00.000Z",
       "file": "public/seeds/alone-in-orbit.sloopsong",
       "cover": "public/covers/alone-in-orbit.webp",
-      "audio": "public/audio/alone-in-orbit.mp3",
-      "durationSec": 48.0,
+      "durationSec": 48,
       "real": false,
       "likes": [
         "luna_wires",
@@ -200,7 +195,6 @@
       "createdAt": "2026-12-10T22:10:00.000Z",
       "file": "public/seeds/rumble-machine.sloopsong",
       "cover": "public/covers/rumble-machine.webp",
-      "audio": "public/audio/rumble-machine.mp3",
       "durationSec": 27.43,
       "real": false,
       "likes": [
@@ -227,7 +221,6 @@
       "createdAt": "2026-12-05T15:55:00.000Z",
       "file": "public/seeds/chill-window.sloopsong",
       "cover": "public/covers/chill-window.webp",
-      "audio": "public/audio/chill-window.mp3",
       "durationSec": 41.74,
       "real": false,
       "likes": [
@@ -252,7 +245,6 @@
       "createdAt": "2026-11-29T19:25:00.000Z",
       "file": "public/seeds/cali-dusk.sloopsong",
       "cover": "public/covers/cali-dusk.webp",
-      "audio": "public/audio/cali-dusk.mp3",
       "durationSec": 30.97,
       "real": false,
       "likes": [
@@ -278,7 +270,6 @@
       "createdAt": "2026-11-24T01:10:00.000Z",
       "file": "public/seeds/dreamline.sloopsong",
       "cover": "public/covers/dreamline.webp",
-      "audio": "public/audio/dreamline.mp3",
       "durationSec": 27.83,
       "real": false,
       "likes": [
@@ -304,7 +295,6 @@
       "createdAt": "2026-11-19T20:35:00.000Z",
       "file": "public/seeds/echo-chamber.sloopsong",
       "cover": "public/covers/echo-chamber.webp",
-      "audio": "public/audio/echo-chamber.mp3",
       "durationSec": 31.48,
       "real": false,
       "likes": [
@@ -331,7 +321,6 @@
       "createdAt": "2026-11-14T22:50:00.000Z",
       "file": "public/seeds/night-drive.sloopsong",
       "cover": "public/covers/night-drive.webp",
-      "audio": "public/audio/night-drive.mp3",
       "durationSec": 34.29,
       "real": false,
       "likes": [
@@ -358,7 +347,6 @@
       "createdAt": "2026-11-08T17:15:00.000Z",
       "file": "public/seeds/bloom-sequence.sloopsong",
       "cover": "public/covers/bloom-sequence.webp",
-      "audio": "public/audio/bloom-sequence.mp3",
       "durationSec": 32.54,
       "real": false,
       "likes": [

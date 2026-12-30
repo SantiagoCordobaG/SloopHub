@@ -13,13 +13,11 @@ import { crc32, fnv1a32 } from '../lib/sloopsong';
 import { createLocalStorage, type ObjectStorage } from '../lib/storage';
 import {
   COVER_WEBP_QUALITY,
-  MAX_AUDIO_BYTES,
   MAX_COVER_BYTES,
   MAX_COVER_DIMENSION,
   MIN_COVER_DIMENSION,
   MAX_SLOOPSONG_BYTES,
   createSongFromUpload,
-  detectAudio,
   detectImage,
   renderCoverSvg,
   resolveDownload,
@@ -134,7 +132,6 @@ const PNG_BYTES = new Uint8Array([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
   0x01, 0x02, 0x03,
 ]);
-const MP3_BYTES = new Uint8Array([0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
 
 before(async () => {
   db = await createPgliteDb(':memory:');
@@ -152,6 +149,19 @@ before(async () => {
 after(async () => {
   await db.close();
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('upload: el esquema final de songs no tiene columnas ni índice de audio heredado', async () => {
+  const cols = await db.query<{ column_name: string }>(
+    `SELECT column_name FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name = 'songs' AND column_name LIKE 'audio%'`,
+  );
+  assert.deepEqual(cols, []);
+  const idx = await db.query<{ indexname: string }>(
+    `SELECT indexname FROM pg_indexes
+     WHERE schemaname = 'public' AND tablename = 'songs' AND indexdef LIKE '%audio%'`,
+  );
+  assert.deepEqual(idx, []);
 });
 
 test('upload: techno01.sloopsong real se sube, guarda campos reales y descarga idéntico', async () => {
@@ -173,8 +183,8 @@ test('upload: techno01.sloopsong real se sube, guarda campos reales y descarga i
   const row = await db.one<Record<string, unknown>>(
     `SELECT id::text AS id, slug, title, creator_id::text AS creator_id, genre, description,
             tags, bpm, musical_key, duration_sec, firmware, format_version, sections, tracks,
-            pattern_length, file_url, file_bytes, file_crc, file_sha256, cover_url, audio_url,
-            created_at
+            pattern_length, file_url, file_bytes, file_crc, file_sha256, cover_url,
+            created_at, storage_bytes
        FROM public.songs WHERE id = $1`,
     [created.id],
   );
@@ -196,9 +206,9 @@ test('upload: techno01.sloopsong real se sube, guarda campos reales y descarga i
   assert.equal(row.file_url, '/api/songs/techno01/download');
   assert.equal(Number(row.file_bytes), 5376);
   assert.equal(Number(row.file_crc), 2476984695);
+  assert.equal(Number(row.storage_bytes), 5376 + Buffer.byteLength(renderCoverSvg({ title: 'Techno01', genre: 'Techno' }), 'utf8'));
   assert.equal(row.file_sha256, REAL_SHA);
   assert.equal(row.cover_url, `/api/media/covers/${created.id}.svg`);
-  assert.equal(row.audio_url, null);
   assert.equal(new Date(String(row.created_at)).toISOString(), '2026-12-29T12:00:00.000Z');
 
   // Objeto .sloopsong idéntico byte a byte.
@@ -449,31 +459,30 @@ test('upload: portada inválida (SVG, magic falso, extensión/MIME incoherentes)
   assert.deepEqual(listFiles(tmpDir), filesBefore);
 });
 
-test('upload: portada PNG válida se convierte a WebP y audio MP3 válido se guarda igual', async () => {
+test('upload: portada PNG válida se convierte a WebP sin audio ni archivos audio/', async () => {
   assert.equal(MIN_COVER_DIMENSION, 200);
   assert.equal(MAX_COVER_DIMENSION, 600);
   assert.equal(COVER_WEBP_QUALITY, 72);
 
+  const filesBefore = listFiles(tmpDir);
   const coverBytes = await makePng(800, 800);
-  const audioBytes = new Uint8Array([...MP3_BYTES, 0xcc, 0xdd]);
   const created = await createSongFromUpload(db, storage, userId, {
     file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
     title: 'Con Portada',
     genre: 'House',
     cover: { bytes: coverBytes, originalName: 'portada.png', mime: 'image/png' },
-    audio: { bytes: audioBytes, originalName: 'preview.mp3', mime: 'audio/mpeg' },
   });
 
-  const row = await db.one<{ cover_url: string; audio_url: string }>(
-    'SELECT cover_url, audio_url FROM public.songs WHERE id = $1',
+  const row = await db.one<{ cover_url: string; storage_bytes: number | string }>(
+    'SELECT cover_url, storage_bytes FROM public.songs WHERE id = $1',
     [created.id],
   );
   assert.ok(row);
   assert.equal(row.cover_url, `/api/media/covers/${created.id}.webp`);
-  assert.equal(row.audio_url, `/api/media/audio/${created.id}.mp3`);
 
   const storedCover = await storage.get(`covers/${created.id}.webp`);
   assert.ok(storedCover);
+  assert.equal(Number(row.storage_bytes), REAL_BYTES.length + storedCover.bytes.length);
   assert.equal(storedCover.contentType, 'image/webp');
   assertWebpHeader(storedCover.bytes);
   const meta = await sharp(storedCover.bytes).metadata();
@@ -481,10 +490,12 @@ test('upload: portada PNG válida se convierte a WebP y audio MP3 válido se gua
   assert.ok((meta.width ?? 0) <= MAX_COVER_DIMENSION);
   assert.ok((meta.height ?? 0) <= MAX_COVER_DIMENSION);
 
-  const storedAudio = await storage.get(`audio/${created.id}.mp3`);
-  assert.ok(storedAudio);
-  assert.deepEqual([...storedAudio.bytes], [...audioBytes]);
-  assert.equal(storedAudio.contentType, 'audio/mpeg');
+  // Solo se escriben el .sloopsong y la portada; nunca objetos bajo audio/.
+  const added = listFiles(tmpDir).filter((f) => !filesBefore.includes(f));
+  assert.deepEqual(added, [
+    `covers/${created.id}.webp`,
+    `songs/${created.id}.sloopsong`,
+  ]);
 
   // Clientes como curl envían application/octet-stream: mandan los magic bytes.
   const octet = await createSongFromUpload(db, storage, userId, {
@@ -500,12 +511,7 @@ test('upload: portada PNG válida se convierte a WebP y audio MP3 válido se gua
   assert.equal(octetRow?.cover_url, `/api/media/covers/${octet.id}.webp`);
   assert.ok(await storage.get(`covers/${octet.id}.webp`));
 
-  // Auditoría de audio: WAV, OGG y M4A también se detectan.
-  assert.equal(detectAudio(new Uint8Array(Buffer.from('OggS....')))?.ext, 'ogg');
-  assert.equal(detectAudio(new Uint8Array(Buffer.from('RIFF\x00\x00\x00\x00WAVE')))?.ext, 'wav');
-  assert.equal(detectAudio(new Uint8Array(Buffer.from('\x00\x00\x00\x00ftypM4A ')))?.ext, 'm4a');
-  assert.equal(detectAudio(new Uint8Array([0xff, 0xfb, 0x90, 0x00]))?.ext, 'mp3');
-  assert.equal(detectAudio(new Uint8Array(Buffer.from('nope'))), null);
+  // Auditoría de imágenes: JPEG y WebP también se detectan.
   assert.equal(detectImage(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))?.ext, 'jpg');
   assert.equal(detectImage(new Uint8Array(Buffer.from('RIFF\x00\x00\x00\x00WEBP')))?.ext, 'webp');
   assert.equal(detectImage(new Uint8Array(Buffer.from('<svg/>'))), null);
@@ -643,40 +649,6 @@ test('upload: portadas rechazadas (pequeña, corrupta, > 24 MP) → 400 INVALID_
   assert.deepEqual(listFiles(tmpDir), filesBefore);
 });
 
-test('upload: audio inválido o MIME/extensión incoherentes → 400 INVALID_AUDIO', async () => {
-  const before = await songCount();
-  const base = {
-    file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
-    title: 'Audio Malo',
-    genre: 'Techno',
-  };
-  await expectHttpError(
-    createSongFromUpload(db, storage, userId, {
-      ...base,
-      audio: { bytes: new Uint8Array([1, 2, 3, 4]), originalName: 'audio.mp3', mime: 'audio/mpeg' },
-    }),
-    400,
-    'INVALID_AUDIO',
-  );
-  await expectHttpError(
-    createSongFromUpload(db, storage, userId, {
-      ...base,
-      audio: { bytes: MP3_BYTES, originalName: 'audio.ogg', mime: 'audio/mpeg' },
-    }),
-    400,
-    'INVALID_AUDIO',
-  );
-  await expectHttpError(
-    createSongFromUpload(db, storage, userId, {
-      ...base,
-      audio: { bytes: MP3_BYTES, originalName: 'audio.mp3', mime: 'text/plain' },
-    }),
-    400,
-    'INVALID_AUDIO',
-  );
-  assert.equal(await songCount(), before);
-});
-
 test('upload: fallo de storage en el segundo put no inserta fila y limpia lo escrito', async () => {
   const before = await songCount();
   const filesBefore = listFiles(tmpDir);
@@ -716,7 +688,7 @@ test('upload: fallo de storage en el segundo put no inserta fila y limpia lo esc
   assert.deepEqual(listFiles(tmpDir), filesBefore);
 });
 
-test('upload: límites de tamaño del archivo, portada y audio → 413 sin parsear ni escribir', async () => {
+test('upload: límites de tamaño del archivo y la portada → 413 sin parsear ni escribir', async () => {
   const before = await songCount();
   const filesBefore = listFiles(tmpDir);
   const base = {
@@ -748,18 +720,6 @@ test('upload: límites de tamaño del archivo, portada y audio → 413 sin parse
   );
   assert.equal(MAX_COVER_BYTES, 3 * 1024 * 1024);
 
-  const bigAudio = new Uint8Array(MAX_AUDIO_BYTES + 1);
-  bigAudio.set(MP3_BYTES);
-  await expectHttpError(
-    createSongFromUpload(db, storage, userId, {
-      ...base,
-      audio: { bytes: bigAudio, originalName: 'grande.mp3', mime: 'audio/mpeg' },
-    }),
-    413,
-    'FILE_TOO_LARGE',
-  );
-  assert.equal(MAX_AUDIO_BYTES, 15 * 1024 * 1024);
-
   assert.equal(await songCount(), before);
   assert.deepEqual(listFiles(tmpDir), filesBefore);
 });
@@ -776,4 +736,131 @@ test('upload: renderCoverSvg es determinista, escapa XML y usa paleta del géner
   assert.notEqual(a, trance);
   const unknown = renderCoverSvg({ title: 'X', genre: 'Inexistente' });
   assert.ok(unknown.includes('#00e5a0'));
+});
+
+async function makeQuotaFixture() {
+  const qdb = await createPgliteDb(':memory:');
+  await migrate(qdb);
+  const user = await registerUser(qdb, {
+    username: 'quota_user',
+    displayName: 'Quota',
+    password: 'password-123',
+  });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sloophub-quota-'));
+  return { qdb, userId: user.id, storage: createLocalStorage(dir), dir };
+}
+
+async function quotaSongCount(qdb: Db): Promise<number> {
+  const row = await qdb.one<{ c: number }>('SELECT COUNT(*)::int AS c FROM public.songs');
+  return Number(row?.c ?? 0);
+}
+
+const HIGH_QUOTA = {
+  maxSongsPerUser: 1000,
+  maxStorageBytesPerUser: 1024 * 1024 * 1024,
+  maxSongsTotal: 1000,
+  maxStorageBytesTotal: 1024 * 1024 * 1024,
+};
+
+test('cuotas: límite de canciones por usuario → 403 QUOTA_EXCEEDED sin residuos', async () => {
+  const fx = await makeQuotaFixture();
+  try {
+    const quota = { ...HIGH_QUOTA, maxSongsPerUser: 1 };
+    await createSongFromUpload(fx.qdb, fx.storage, fx.userId, {
+      file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
+      title: 'Cuota Uno',
+      genre: 'Techno',
+      quota,
+    });
+    const filesAfterFirst = listFiles(fx.dir);
+    const err = await expectHttpError(
+      createSongFromUpload(fx.qdb, fx.storage, fx.userId, {
+        file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
+        title: 'Cuota Dos',
+        genre: 'Techno',
+        quota,
+      }),
+      403,
+      'QUOTA_EXCEEDED',
+    );
+    assert.ok(err.message.includes('1'));
+    assert.equal(await quotaSongCount(fx.qdb), 1);
+    assert.deepEqual(listFiles(fx.dir), filesAfterFirst);
+  } finally {
+    await fx.qdb.close();
+    fs.rmSync(fx.dir, { recursive: true, force: true });
+  }
+});
+
+test('cuotas: límite de bytes por usuario → 403 QUOTA_EXCEEDED sin residuos', async () => {
+  const fx = await makeQuotaFixture();
+  try {
+    const quota = { ...HIGH_QUOTA, maxStorageBytesPerUser: 1000 };
+    await expectHttpError(
+      createSongFromUpload(fx.qdb, fx.storage, fx.userId, {
+        file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
+        title: 'Bytes Usuario',
+        genre: 'Techno',
+        quota,
+      }),
+      403,
+      'QUOTA_EXCEEDED',
+    );
+    assert.equal(await quotaSongCount(fx.qdb), 0);
+    assert.deepEqual(listFiles(fx.dir), []);
+  } finally {
+    await fx.qdb.close();
+    fs.rmSync(fx.dir, { recursive: true, force: true });
+  }
+});
+
+test('cuotas: límites globales de canciones y de bytes → 403 QUOTA_EXCEEDED sin residuos', async () => {
+  const fxSongs = await makeQuotaFixture();
+  try {
+    const quota = { ...HIGH_QUOTA, maxSongsTotal: 1 };
+    await createSongFromUpload(fxSongs.qdb, fxSongs.storage, fxSongs.userId, {
+      file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
+      title: 'Global Uno',
+      genre: 'Techno',
+      quota,
+    });
+    const filesAfterFirst = listFiles(fxSongs.dir);
+    const err = await expectHttpError(
+      createSongFromUpload(fxSongs.qdb, fxSongs.storage, fxSongs.userId, {
+        file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
+        title: 'Global Dos',
+        genre: 'Techno',
+        quota,
+      }),
+      403,
+      'QUOTA_EXCEEDED',
+    );
+    assert.ok(err.message.toLowerCase().includes('global'));
+    assert.equal(await quotaSongCount(fxSongs.qdb), 1);
+    assert.deepEqual(listFiles(fxSongs.dir), filesAfterFirst);
+  } finally {
+    await fxSongs.qdb.close();
+    fs.rmSync(fxSongs.dir, { recursive: true, force: true });
+  }
+
+  const fxBytes = await makeQuotaFixture();
+  try {
+    const quota = { ...HIGH_QUOTA, maxStorageBytesTotal: 1000 };
+    const err = await expectHttpError(
+      createSongFromUpload(fxBytes.qdb, fxBytes.storage, fxBytes.userId, {
+        file: { bytes: REAL_BYTES, originalName: 'techno01.sloopsong' },
+        title: 'Bytes Global',
+        genre: 'Techno',
+        quota,
+      }),
+      403,
+      'QUOTA_EXCEEDED',
+    );
+    assert.ok(err.message.toLowerCase().includes('global'));
+    assert.equal(await quotaSongCount(fxBytes.qdb), 0);
+    assert.deepEqual(listFiles(fxBytes.dir), []);
+  } finally {
+    await fxBytes.qdb.close();
+    fs.rmSync(fxBytes.dir, { recursive: true, force: true });
+  }
 });

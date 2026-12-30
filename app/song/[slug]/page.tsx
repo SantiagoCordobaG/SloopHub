@@ -4,9 +4,8 @@ import { notFound } from 'next/navigation';
 import SloopPlayer from '@/components/SloopPlayer';
 import SongSidebar from '@/components/SongSidebar';
 import { Avatar, HeartIcon, Icon, SectionTitle } from '@/components/ui';
-import { getDb } from '@/lib/db';
 import { formatCount, formatTime, genreColor, SECTION_COLORS, TRACK_COLORS } from '@/lib/format';
-import { getPublicLists, getSongBySlug, listSongs } from '@/lib/queries';
+import { getCachedListSongs, getCachedPublicLists, getCachedSongBySlug } from '@/lib/cached-queries';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,7 +15,7 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const result = await getSongBySlug(await getDb(), slug);
+  const result = await getCachedSongBySlug(slug);
   if (!result) return { title: 'Canción no encontrada' };
   const { song } = result;
   return {
@@ -29,12 +28,10 @@ export async function generateMetadata({
 
 export default async function SongPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  const db = await getDb();
-  const result = await getSongBySlug(db, slug);
+  const result = await getCachedSongBySlug(slug);
   if (!result) notFound();
   const { song, related } = result;
-  const [sidebar, publicLists] = await Promise.all([listSongs(db, { limit: 1 }), getPublicLists(db)]);
-  const queue = [song, ...related];
+  const [sidebar, publicLists] = await Promise.all([getCachedListSongs({ limit: 1 }), getCachedPublicLists()]);
   const sectionLabel =
     song.sections.length > 0 ? `(${song.sections.map((s) => s.name[0] ?? '').join('–')})` : '';
 
@@ -93,7 +90,7 @@ export default async function SongPage({ params }: { params: Promise<{ slug: str
               </div>
             </div>
 
-            <SloopPlayer song={song} queue={queue} />
+            <SloopPlayer song={song} />
 
             <section className="song-block" aria-labelledby="song-sections-title">
               <h2 className="song-block__title" id="song-sections-title">

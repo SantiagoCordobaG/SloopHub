@@ -449,6 +449,80 @@ Toda portada de canción subida por el usuario se convierte en el servidor a **W
 
 ---
 
+# Fase 4 — Protecciones de cupo y abuso (Cloudflare + límites propios)
+
+> Iniciada el 2026-12-29 a petición del usuario: «implementa medidas de seguridad con Cloudflare», tras comprobar que los rate limits en memoria no son compartidos, no hay cuotas de almacenamiento y R2 cobra los excedentes del plan gratuito (10 GB-mes).
+
+## Objetivo
+
+Evitar que el uso normal o abusivo agote los planes gratuitos (Vercel Hobby, Supabase Free y sobre todo R2) con límites compartidos en Postgres, cuotas de subida, caché de datos públicos, Turnstile opcional de Cloudflare y mejor caché de objetos R2.
+
+## Fuera de alcance
+
+- Configurar la cuenta de Cloudflare (budget alerts, widget Turnstile, reglas WAF/rate limiting): requiere dashboard o API token que no está en esta máquina. Se documentan los pasos exactos en README.
+- Dominio propio detrás de Cloudflare: producción sigue en `sloop-hub.vercel.app` (sin proxy Cloudflare).
+- Subida firmada directa a R2, edición/borrado de canciones, panel admin.
+- Hacer obligatorio Turnstile en local (sin claves se mantiene el flujo actual).
+- Commit, push o despliegue: los cambios quedan en el árbol de trabajo (D19 — WebP — sigue sin commit y no debe perderse).
+
+## Requisitos
+
+### F4-R1 — Migración `0003_abuse_limits.sql` (idempotente)
+- `songs.storage_bytes bigint NOT NULL DEFAULT 0`; backfill `COALESCE(file_bytes, 0)` para filas existentes.
+- Tabla `public.rate_limits (key text PRIMARY KEY, count integer NOT NULL, reset_at bigint NOT NULL)` con índice por `reset_at`, RLS activo y sin políticas (escrituras solo server-side).
+- Válida en PGlite y Supabase; `migrate()` la aplica en orden.
+
+### F4-R2 — Rate limit compartido en Postgres
+- Sustituir el limiter en memoria por uno respaldado por `rate_limits` con upsert atómico (ventana fija, reloj inyectable) y limpieza de claves expiradas.
+- Límites: login 10/10 min por IP, registro 5/10 min por IP, subida 20/h por usuario; mismas respuestas 429 `RATE_LIMITED` + `Retry-After`.
+- Sin estado en memoria: dos instancias contra la misma BD comparten el contador.
+
+### F4-R3 — Cuotas de almacenamiento
+- `lib/quotas.ts` con configuración por entorno (valores por defecto): `QUOTA_MAX_SONGS_PER_USER=50`, `QUOTA_MAX_STORAGE_MB_PER_USER=500`, `QUOTA_MAX_SONGS_TOTAL=1000`, `QUOTA_MAX_STORAGE_MB_TOTAL=8000` (margen de 2 GB sobre los 10 GB gratis de R2).
+- `createSongFromUpload` calcula `storageBytes` (`.sloopsong` + portada + audio) y lo guarda en `storage_bytes`. Comprueba cuota por usuario y global antes de escribir objetos y de nuevo dentro de la transacción del INSERT con `pg_advisory_xact_lock` (sin carreras).
+- Al excederla: HTTP 403 `QUOTA_EXCEEDED` con mensaje en español; sin fila ni objetos residuales.
+
+### F4-R4 — Caché de datos públicos
+- `lib/cached-queries.ts` con `unstable_cache` (revalidate 60 s, tag `catalog`) para las consultas de páginas públicas (inicio, explorar, biblioteca, ficha, perfiles, listas).
+- Tras una subida, invalidar el tag en `POST /api/songs` (`revalidateTag('catalog', { expire: 0 })`) para que la canción aparezca de inmediato.
+- `npm run build` sin variables de entorno sigue en 0 (las páginas siguen dinámicas; solo se cachean datos).
+
+### F4-R5 — Turnstile de Cloudflare (opcional por entorno)
+- `lib/turnstile.ts`: `isTurnstileEnabled` (solo si `TURNSTILE_SECRET_KEY` no está vacía) y `verifyTurnstileToken` contra `https://challenges.cloudflare.com/turnstile/v0/siteverify` con timeout de 5 s, `fetch` inyectable para tests. Sin secreto → `ok` (skip). Con secreto: token ausente → 400 `TURNSTILE_REQUIRED`; fallo de Cloudflare/red/JSON → 503 `TURNSTILE_UNAVAILABLE`; `success !== true` → 403 `TURNSTILE_FAILED`. Nunca registrar token ni secreto.
+- Aplicar en `POST /api/auth/login`, `POST /api/auth/register` (campo JSON `turnstileToken`) y `POST /api/songs` (campo de formulario `turnstileToken`), después del rate limit y antes de la lógica sensible.
+- Cliente: `components/TurnstileWidget.tsx` (script oficial explícito, tema oscuro, callbacks de token/expirado/error) en `AuthModal` y `UploadForm`; si `NEXT_PUBLIC_TURNSTILE_SITE_KEY` está vacía no renderiza nada y el flujo es el actual. Tras un envío fallido, remontar el widget para obtener token nuevo. `AuthContext` añade `turnstileToken?: string` a login/registro.
+- `.env.example` documenta ambas variables; los pasos para crear el widget y añadirlo a Vercel quedan en README.
+
+### F4-R6 — R2: caché de objetos
+- `createR2Storage.put` añade `CacheControl: 'public, max-age=31536000, immutable'` al `PutObjectCommand` (portadas y audios inmutables; reduce operaciones Class B al servirse desde el borde de Cloudflare). Test del cliente inyectado lo comprueba.
+
+### F4-R7 — Documentación y operación
+- README: sección «Protección de cupo y abuso (Cloudflare)» con lo que hace la app y los pasos manuales en Cloudflare: budget alert (Billing > Billable Usage, solo aviso por email), notificaciones de uso R2 (R2 no tiene spending cap duro), creación del widget Turnstile y variables en Vercel + redeploy, y reglas WAF/rate limiting opcionales si se usa dominio propio proxied.
+- `/help` y README reflejan cuotas (50 canciones / 500 MB por cuenta; límites globales) y verificación anti-bots cuando está activa. `.env.example` añade las variables nuevas.
+
+## Criterios de aceptación (fase 4)
+
+1. `npm test` → exit 0; incluye tests nuevos de: rate limiter BD (compartido, bloqueo, ventana, limpieza), cuotas (por usuario, global, bytes, sin residuos en storage/BD), Turnstile (skip, éxito, fallo, error de red, sin token), `CacheControl` en R2, y los 58 existentes siguen en verde.
+2. `npm run typecheck` → exit 0; `npm run build` sin variables de entorno → exit 0.
+3. `npm run db:reset` → exit 0; la BD contiene `songs.storage_bytes` y `rate_limits` (verificado por test/consulta).
+4. Con Turnstile sin claves (entorno local/tests), login, registro y subida funcionan igual que antes (cubierto por tests existentes); con secreto y `fetch` simulado se aplican los códigos 400/403/503.
+5. Código revisado: sin tokens/secretos en logs; limpieza de objetos si falla la cuota; tag `catalog` invalidado tras subir; páginas públicas usan las consultas cacheadas.
+6. Documentación actualizada (README, `/help`, `.env.example`, `.ai/plan.md`, `.ai/decisions.md`, `.ai/review.md`).
+
+## Archivos previsiblemente afectados
+
+`supabase/migrations/0003_abuse_limits.sql`, `lib/{rate-limit,quotas,turnstile,cached-queries,upload,storage}.ts`, `app/api/auth/{login,register}/route.ts`, `app/api/songs/route.ts`, páginas públicas que consultan BD, `components/{AuthModal,UploadForm,TurnstileWidget}.tsx`, `context/AuthContext.tsx`, `app/globals.css`, `tests/*.test.ts`, `.env.example`, `README.md`, `app/help/page.tsx`, `.ai/*`.
+
+## Riesgos y mitigaciones
+
+- **Romper D19 (WebP sin commit):** el árbol ya tiene cambios sin commitear en `lib/upload.ts`, `tests/upload.test.ts`, etc.; hay que editar encima sin revertirlos.
+- **Caché obsoleta tras subir:** `revalidateTag('catalog', { expire: 0 })` en la ruta de subida; TTL de 60 s como respaldo.
+- **Turnstile sin claves en producción:** inactivo hasta que el usuario cree el widget en Cloudflare y defina las 2 variables en Vercel (redeploy obligatorio por `NEXT_PUBLIC_*`).
+- **`unstable_cache` en Next 16.5:** API vigente para el modelo sin Cache Components; si falla en build o runtime, documentar y usar `revalidate` de datos o dejar las páginas sin cachear antes que romper.
+- **Coste de rate limit en BD:** solo en login/registro/subida (bajo volumen), con limpieza de expirados por índice; las lecturas públicas se protegen con caché.
+
+---
+
 # Fase 4 — Integración del motor musical de SLOOP FM1 (SLOOP 2.8.5)
 
 > Iniciada el 2026-12-29 a petición del usuario. Análisis completo en `docs/sloop-integration.md`.
@@ -515,3 +589,74 @@ Que SloopHub cargue, valide, extraiga metadatos y **reproduzca nativamente** arc
 - **Sections/song**: el WASM oficial no incluye `arranger.c`; el orden se orquesta en el adaptador (reinicio de transporte en límite de compás), con posible micro-hueco en el cambio.
 - **Peso**: WASM 796 KB + JS; carga diferida solo en la ficha al pulsar play.
 - **Sin Supabase/R2 de producción en pruebas**: se valida en local con PGlite y storage local; no se toca producción.
+
+## Bloque 2026-12-30 — Eliminar la subida de audio de vista previa (solo .sloopsong + portada)
+
+**Objetivo:** quitar por completo la opción de subir audio en `/upload` y en el pipeline de subida; solo se acepta `.sloopsong` y portada opcional, porque la ficha ya reproduce el formato con el motor SLOOP nativo.
+
+**Alcance:**
+- R1 `components/UploadForm.tsx`: eliminar estado, preview, validación, campo `audio` del FormData y JSX del campo «Audio de vista previa»; actualizar textos de ayuda y lista de requisitos. Eliminar CSS muerto `.chosen-audio*` en `app/globals.css`.
+- R2 `app/api/songs/route.ts`: dejar de leer `audio`; si el multipart trae el campo `audio` rechazar con 400 `INVALID_FORM` («El audio de vista previa no está permitido; solo se admite .sloopsong y portada opcional»). Bajar `MAX_REQUEST_BYTES` a 10 MB (6 + 3 + margen).
+- R3 `lib/upload.ts`: eliminar `MAX_AUDIO_BYTES`, `DetectedAudio`, `detectAudio`, `prepareAudio`, `CreateSongInput.audio` y toda escritura/validación de audio; `storageBytes` = `.sloopsong` + portada; insertar `audio_url` siempre `NULL`.
+- R4 Documentación: `app/upload/page.tsx` (metadata), `app/help/page.tsx` (sección de subida), `README.md` (API, tabla de rutas, subida, seguridad) y `.env.example` (menciones a audios subidos). Sin afirmar que se sube audio.
+- R5 Pruebas: actualizar `tests/upload.test.ts` (quitar casos de audio y `detectAudio`, ajustar test de portada/bytes ligeros, límites sin audio) y añadir evidencia de que una subida nueva deja `audio_url IS NULL` y no crea archivos `audio/`. Test de ruta para el rechazo del campo `audio` si es viable.
+
+**Fuera de alcance (se conserva solo lectura heredada):**
+- `context/PlayerContext.tsx`, `components/SongPlayer.tsx`, fallback de `SloopPlayer.tsx`, `lib/queries.ts` (`hasAudio`/filtro `preview`), `public/audio`, `public/seed-manifest.json`, `lib/seed.ts`, `public/audio/*.mp3`.
+- No migrar/borrar la columna `songs.audio_url` ni objetos R2 existentes; `/api/media/audio/...` y `lib/storage.ts` siguen permitiendo leer claves `audio/` heredadas.
+- No tocar el reproductor nativo ni la exportación WAV.
+
+**Criterios de aceptación:**
+1. `npm test` → todos los tests pasan, 0 fallos.
+2. `npm run typecheck` → exit 0.
+3. `npm run build` sin variables de entorno → exit 0.
+4. `grep -rn "prepareAudio\|detectAudio\|MAX_AUDIO_BYTES" lib app components tests` → sin resultados; `grep -n "audio" components/UploadForm.tsx app/upload/page.tsx app/api/songs/route.ts` → solo la línea de rechazo en la ruta.
+5. Subida normal sin audio → 201, `audio_url IS NULL`, archivos solo en `songs/` y `covers/`; subida con campo `audio` → 400.
+
+**Riesgos:** clientes antiguos en caché que envíen `audio` reciben 400 claro; datos/objetos de audio heredados siguen accesibles en solo lectura (documentado en `.ai/decisions.md`).
+
+## Bloque 2026-12-30 (2) — Toda la reproducción con el motor nativo SLOOP desde `.sloopsong`
+
+**Objetivo:** eliminar el reproductor HTMLAudio y los MP3 heredados; toda reproducción (tarjetas, filas, hero, barra global y ficha) usa el motor nativo SLOOP (`SloopEngine` + `fetchSloopSong`) sobre el `.sloopsong` original.
+
+**Alcance:**
+- R1 `context/PlayerContext.tsx` → reproductor nativo global único: un solo `SloopEngine` en el provider; estado `current/queue/playing/time/duration/volume/muted`, `parsed/loadState/loadError/engineError`, `selection`, `positions`, `currentEntry`, `trackMuted/soloMask`, acciones `playSong/play/openSong/toggle/stop/next/prev/setVolume/toggleMute/setSelection/toggleTrackMute/toggleTrackSolo`. Portar la lógica de transporte de `SloopPlayer` (selección loop/sección/canción, reinicio en límites de sección, mezcla mute/solo, rAF de tiempo, teclado espacio, volumen/mute en localStorage). `playSong` debe crear/reanudar el `AudioContext` dentro del gesto del usuario antes de awaits de red.
+- R2 Helpers de transporte a `lib/sloop/playback.ts` (puros): `applyMix`, `stateForSelection`, `safeDuration`, `localElapsed`, `activeProjectFor`, `barSec`, etc., compartidos por provider y UI.
+- R3 `components/SloopPlayer.tsx` consume el provider (sin motor propio ni `fetchSloopSong` propio ni estados duplicados); al montar llama `openSong(song)` si el slug actual difiere; conserva piano roll, rejilla de batería, selección loop/sección/canción, mute/solo por pista, exportar WAV y errores; elimina fallback a `SongPlayer` (`if song.hasAudio`) y la prop `queue` si deja de usarse.
+- R4 Eliminar `components/SongPlayer.tsx`; `components/PlayerBar.tsx` usa el provider (sin `seek`: la barra de progreso pasa a no interactiva; se mantienen play/pausa, anterior/siguiente, volumen/mute y miniplayer) y se oculta en `/song/<slug>` del `current`.
+- R5 Retirar todo rastro de audio heredado: `app/page.tsx` (destacado sin `hasAudio`), `lib/types.ts` (`audioUrl`, `hasAudio`, `SongFilters.hasAudio`), `lib/queries.ts` (no seleccionar/mappear `audio_url`, sin cláusulas `hasAudio`), `lib/library-params.ts`, `components/LibraryBrowser.tsx` y `components/SongSidebar.tsx` (quitar filtro `preview`/«Con vista previa»), `lib/seed.ts` y `public/seed-manifest.json` (sin campo `audio`; `audio_url` sin valor), borrar `public/audio/*.mp3` y retirar la generación de audio de `scripts/build_seed_assets.py`, `lib/storage.ts` (claves `audio/` y MIME de audio fuera), `app/api/media/[...key]/route.ts` (solo `covers/`), `app/help/page.tsx` y `README.md`. La columna `songs.audio_url` y las migraciones NO se tocan.
+- R6 Tests: actualizar `tests/queries.test.ts` (fuera test/asserts de `hasAudio`/`audioUrl`), `tests/storage.test.ts` (fuera claves/MIME de audio), cualquier test que dependa del manifiesto con audio; añadir tests puros de `lib/sloop/playback.ts` si aplica. `tests/songs-route.test.ts` se mantiene (rechazo de `audio` en subida).
+
+**Fuera de alcance:** migraciones/borrar columna `audio_url`; cambios en el parser FUN6, WASM o worklet; rediseño visual; nuevas dependencias; commit/push/deploy.
+
+**Criterios de aceptación:**
+1. `npm test` → 0 fallos; `npm run typecheck` → exit 0; `npm run build` sin entorno → exit 0.
+2. `grep -rn "audioUrl\|hasAudio\|<audio\|new Audio\|\.mp3\|public/audio\|/audio/" app components context lib tests README.md .env.example` → sin resultados (salvo textos históricos de `docs/`).
+3. `ls public/audio` → no existe; `grep -rn "audio_url" app components context lib` → solo `lib/upload.ts` (NULL literal).
+4. Verificación en navegador (director): play desde tarjeta, ficha y barra usa `/api/songs/<slug>/source` + WASM; sin peticiones `.mp3`; un solo motor; pausa/volumen/next-prev funcionan.
+
+**Riesgos:** refactor grande de estado de reproducción; la búsqueda (seek) no existe en el motor nativo y se retira de la barra; abrir otra ficha cambia la canción actual (un solo motor).
+
+## Bloque 2026-12-30 (3) — Eliminar `songs.audio_url` y conservar la reproducción al abrir otra ficha
+
+**Objetivo:** (A) retirar del esquema y del código la columna `songs.audio_url` y su índice, ya sin uso, y (B) hacer que abrir la ficha de otra canción no detenga la reproducción en curso.
+
+**Alcance A — eliminar `audio_url`:**
+- Nueva migración `supabase/migrations/0004_drop_audio_url.sql`: guarda con `DO $$` que lanza excepción si existe alguna fila con `audio_url IS NOT NULL`; luego `DROP INDEX IF EXISTS public.idx_songs_audio;` y `ALTER TABLE public.songs DROP COLUMN IF EXISTS audio_url;`. No editar `0001_init.sql` (historial aplicado).
+- `lib/upload.ts`: quitar `audio_url` del INSERT y renumerar placeholders; actualizar comentario de cabecera.
+- `tests/upload.test.ts`: quitar `audio_url` de INSERT/SELECT/asserts afectados (los tests siguen verificando que no hay audio).
+- `README.md`: actualizar mención a `songs.audio_url` (columna eliminada por 0004).
+- Verificado por el director antes del bloque: Supabase producción tiene 1 canción con `audio_url IS NULL` (0 filas con audio) y R2 tiene 2 objetos, 0 bajo `audio/`. Aplicar la migración a producción con MCP Supabase tras validar en PGlite local.
+
+**Alcance B — no detener la reproducción al abrir otra ficha:**
+- `context/PlayerContext.tsx`: eliminar `openSong` de la API (ya no se usa); `playSong(song, nextQueue?, initialSelection?)` acepta selección inicial opcional (por defecto `loop`) y `loadSong` la aplica. El resto del transporte no cambia.
+- `components/SloopPlayer.tsx`: dejar de llamar `openSong`; cargar el `.sloopsong` de la página con `fetchSloopSong(song.slug)` en estado local (`pageParsed`, `pageLoadState`, `pageLoadError`) para mostrar ficha/tracks/piano roll aunque el motor global esté reproduciendo otra canción. Si `current?.slug === song.slug`, usar el estado/acciones del provider; si no, mostrar la canción de la página en estado listo (tiempo 0, sin posiciones), chips de selección locales (para visualización/export WAV), MUTE/SOLO deshabilitados, STOP deshabilitado. El botón Play: si es la canción actual → `toggle()`; si no → `playSong(song, undefined, selection)` (cambia la canción del motor y empieza a reproducir la de la página). `PlayerBar` sigue mostrando la canción que suena en otras fichas (y se oculta solo en la ficha de la actual).
+- `lib/sloop/playback.ts`: sin cambios salvo reutilizar `initialTrackMute` para el estado local de mezclador si hace falta.
+
+**Fuera de alcance:** tocar `0001`–`0003`; cambiar el motor/WASM; añadir seek; borrar objetos R2 (no hay audio); cambios de UI no relacionados.
+
+**Criterios de aceptación:**
+1. `npm test` → 0 fallos; `npm run typecheck` → exit 0; `npm run build` sin entorno → exit 0.
+2. `grep -rn "audio_url\|idx_songs_audio" lib app components context tests README.md` → solo la migración histórica `0001` y la nueva `0004` (en `supabase/migrations`).
+3. Migración 0004 aplicada en PGlite de tests (`migrate` la ejecuta) y en Supabase producción; `list_migrations` la registra; `list_tables` de `songs` sin `audio_url`.
+4. E2E en copia aislada con ≥2 canciones (PGlite sembrado): reproducir A en `/library`; entrar en la ficha de B → A sigue sonando, `PlayerBar` visible con A y sin `<audio>`; pulsar Play en B → cambia a B y suena B, `PlayerBar` se oculta; volver a A → B sigue sonando en la barra.

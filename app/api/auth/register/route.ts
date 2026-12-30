@@ -15,12 +15,13 @@ import {
   jsonError,
   readJsonBody,
 } from '@/lib/http';
-import { createRateLimiter } from '@/lib/rate-limit';
+import { createDbRateLimiter } from '@/lib/rate-limit';
+import { verifyTurnstileToken } from '@/lib/turnstile';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const limiter = createRateLimiter({ limit: 5, windowMs: 10 * 60 * 1000 });
+const REGISTER_WINDOW_MS = 10 * 60 * 1000;
 
 function asString(value: unknown): string {
   return typeof value === 'string' ? value : '';
@@ -31,7 +32,10 @@ export async function POST(request: Request): Promise<Response> {
     if (!isSameOrigin(request)) {
       return jsonError(403, 'Origen no permitido', 'CROSS_ORIGIN');
     }
-    const rate = limiter.check(clientKey(request));
+    const db = await getDb();
+    const limiter = createDbRateLimiter(db, { limit: 5, windowMs: REGISTER_WINDOW_MS });
+    const ip = clientKey(request);
+    const rate = await limiter.check(`auth:register:${ip}`);
     if (!rate.allowed) {
       return jsonError(
         429,
@@ -44,7 +48,13 @@ export async function POST(request: Request): Promise<Response> {
     if (!isPlainObject(body)) {
       throw new AuthError(422, 'Datos de registro inválidos', 'INVALID_BODY');
     }
-    const db = await getDb();
+    const turnstile = await verifyTurnstileToken(
+      body.turnstileToken,
+      ip === 'local' ? undefined : ip,
+    );
+    if (!turnstile.ok) {
+      return jsonError(turnstile.status, turnstile.message, turnstile.code);
+    }
     const user = await registerUser(db, {
       username: asString(body.username),
       displayName: asString(body.displayName),

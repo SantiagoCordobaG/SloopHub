@@ -84,18 +84,37 @@ export default function HelpPage() {
               reducir su peso. Si no adjuntas una, se genera automáticamente una portada con la paleta del género.
             </li>
             <li>
-              Audio de vista previa <strong>opcional</strong> MP3, OGG, WAV o M4A de hasta <strong>15 MB</strong>.
+              <strong>Cuotas:</strong> hasta <strong>50 canciones</strong> y <strong>500 MB</strong> por cuenta, con un
+              límite global de 1000 canciones y 8 GB. Si una subida supera la cuota se rechaza sin guardar archivos.
             </li>
           </ul>
           <p>
-            La ficha reproduce el <code>.sloopsong</code> con el <strong>motor nativo SLOOP 2.8.5</strong> en el
-            navegador. El audio de vista previa (MP3/OGG/WAV/M4A) es opcional; si no lo adjuntas, la canción se
-            publica igualmente y se escucha con el motor nativo.
+            La ficha reproduce el <code>.sloopsong</code> directamente con el <strong>motor nativo SLOOP 2.8.5</strong>
+            en el navegador; no hace falta subir ningún audio de vista previa adicional.
           </p>
           <p>
             SloopHub <strong>guarda el archivo original</strong> que subiste y la descarga devuelve exactamente ese mismo
             archivo, byte a byte, con el nombre <code>&lt;slug&gt;.sloopsong</code>.
           </p>
+        </section>
+
+        <section className="panel help-card">
+          <h2>
+            <Icon name="warning" size={18} /> Protección anti-abuso
+          </h2>
+          <ul>
+            <li>
+              Hay límites de intentos para entrar, crear cuenta y subir canciones; si se superan verás un aviso e
+              intenta de nuevo más tarde.
+            </li>
+            <li>
+              Cuando la <strong>verificación anti-bots</strong> (Cloudflare Turnstile) está activa, aparece un recuadro
+              en los formularios de acceso y de subida que debes completar antes de enviar.
+            </li>
+            <li>
+              Los límites protegen los planes gratuitos de la infraestructura y se aplican por cuenta y de forma global.
+            </li>
+          </ul>
         </section>
 
         <section className="panel help-card">
@@ -136,12 +155,16 @@ export default function HelpPage() {
             <Icon name="speaker_wave_2" size={18} /> Reproductor
           </h2>
           <p>
-            Al pulsar play en una tarjeta o ficha se crea una cola con las canciones visibles. El reproductor sigue
-            sonando al navegar: barra inferior en escritorio y mini-reproductor sobre las pestañas en móvil.
+            Toda la reproducción (tarjetas, filas, destacado, barra global y ficha) usa el <strong>motor nativo SLOOP</strong>{' '}
+            sobre el archivo <code>.sloopsong</code> original; no hay reproductor MP3. Al pulsar play en una tarjeta o
+            ficha se crea una cola con las canciones visibles y el reproductor sigue sonando al navegar: barra inferior
+            en escritorio y mini-reproductor sobre las pestañas en móvil. La barra se oculta en la ficha de la canción
+            actual para no duplicar controles.
           </p>
           <p>
             La barra espaciadora alterna play/pausa cuando no estás escribiendo en un campo ni hay un diálogo abierto. El
-            volumen y el silencio se recuerdan en este navegador.
+            volumen y el silencio se recuerdan en este navegador. La barra de progreso no permite saltar a un punto
+            arbitrario: el motor nativo no soporta búsqueda (seek).
           </p>
           <p>
             En la ficha, el reproductor nativo permite elegir Loop, una sección A–D o la canción completa, silenciar o
@@ -155,7 +178,7 @@ export default function HelpPage() {
       <section className="panel help-credits">
         <h2>Datos demo, tecnología y créditos</h2>
         <p>
-          Las canciones, creadores, portadas y audios de demostración son <strong>datos ficticios</strong> generados
+          Las canciones, creadores y portadas de demostración son <strong>datos ficticios</strong> generados
           localmente para probar la interfaz. Los perfiles demo <strong>no tienen contraseña</strong>: las cuentas
           nuevas se crean desde la web y se guardan en la base de datos.
         </p>

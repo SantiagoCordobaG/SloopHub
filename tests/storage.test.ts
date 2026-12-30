@@ -29,8 +29,8 @@ test('storage: sin variables R2, las claves relativas usan /api/media', () => {
   assert.equal(publicUrl('covers/techno01.webp', {}), '/api/media/covers/techno01.webp');
   assert.equal(publicUrl('covers/x.webp', {}), '/api/media/covers/x.webp');
   // Root-relative y absolutas pasan tal cual.
-  assert.equal(publicUrl('/audio/techno01.mp3', {}), '/audio/techno01.mp3');
-  assert.equal(publicUrl('https://example.test/x.mp3', {}), 'https://example.test/x.mp3');
+  assert.equal(publicUrl('/covers/techno01.webp', {}), '/covers/techno01.webp');
+  assert.equal(publicUrl('https://example.test/x.webp', {}), 'https://example.test/x.webp');
   assert.equal(publicUrl('data:image/png;base64,AAAA', {}), 'data:image/png;base64,AAAA');
   assert.equal(publicUrl('blob:https://example.test/1', {}), 'blob:https://example.test/1');
   assert.equal(publicUrl('   ', {}), '');
@@ -67,7 +67,7 @@ test('storage: isValidObjectKey y contentTypeForKey', () => {
   assert.equal(isValidObjectKey('songs/abc-123.sloopsong'), true);
   assert.equal(isValidObjectKey('covers/abc.svg'), true);
   assert.equal(isValidObjectKey('covers/abc.PNG'), false);
-  assert.equal(isValidObjectKey('audio/abc.mp3'), true);
+  assert.equal(isValidObjectKey('audio/abc.ogg'), false);
   assert.equal(isValidObjectKey('covers/../x.png'), false);
   assert.equal(isValidObjectKey('covers/sub/x.png'), false);
   assert.equal(isValidObjectKey('other/x.png'), false);
@@ -79,10 +79,6 @@ test('storage: isValidObjectKey y contentTypeForKey', () => {
   assert.equal(contentTypeForKey('covers/x.jpg'), 'image/jpeg');
   assert.equal(contentTypeForKey('covers/x.jpeg'), 'image/jpeg');
   assert.equal(contentTypeForKey('covers/x.webp'), 'image/webp');
-  assert.equal(contentTypeForKey('audio/x.mp3'), 'audio/mpeg');
-  assert.equal(contentTypeForKey('audio/x.ogg'), 'audio/ogg');
-  assert.equal(contentTypeForKey('audio/x.wav'), 'audio/wav');
-  assert.equal(contentTypeForKey('audio/x.m4a'), 'audio/mp4');
   assert.equal(contentTypeForKey('songs/x.sloopsong'), 'application/octet-stream');
 });
 
@@ -178,6 +174,7 @@ test('storage R2: put/get/delete envían las órdenes correctas con cliente inye
   assert.equal(fake.sent[0]?.input.Bucket, 'sloophub-assets');
   assert.equal(fake.sent[0]?.input.Key, 'covers/abc.png');
   assert.equal(fake.sent[0]?.input.ContentType, 'image/png');
+  assert.equal(fake.sent[0]?.input.CacheControl, 'public, max-age=31536000, immutable');
   assert.deepEqual([...(fake.sent[0]?.input.Body as Uint8Array)], [9, 8, 7]);
 
   const got = await r2.get('covers/abc.png');

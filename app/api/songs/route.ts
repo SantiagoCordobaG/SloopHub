@@ -1,21 +1,25 @@
+import { revalidateTag } from 'next/cache';
 import { findSessionUser, getSessionToken } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import {
+  clientKey,
   errorResponse,
   isSameOrigin,
   json,
   jsonError,
   HttpError,
 } from '@/lib/http';
-import { createRateLimiter } from '@/lib/rate-limit';
+import { CATALOG_TAG } from '@/lib/cached-queries';
+import { createDbRateLimiter } from '@/lib/rate-limit';
+import { verifyTurnstileToken } from '@/lib/turnstile';
 import { getStorage } from '@/lib/storage';
 import { createSongFromUpload, type UploadFileInput } from '@/lib/upload';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const MAX_REQUEST_BYTES = 26 * 1024 * 1024;
-const uploadLimiter = createRateLimiter({ limit: 20, windowMs: 60 * 60 * 1000 });
+const MAX_REQUEST_BYTES = 10 * 1024 * 1024;
+const UPLOAD_WINDOW_MS = 60 * 60 * 1000;
 
 function isFile(value: unknown): value is File {
   if (typeof value !== 'object' || value === null) return false;
@@ -69,7 +73,8 @@ export async function POST(request: Request): Promise<Response> {
       return jsonError(401, 'Inicia sesión para subir canciones', 'AUTH_REQUIRED');
     }
 
-    const rate = uploadLimiter.check(`upload:${user.id}`);
+    const limiter = createDbRateLimiter(db, { limit: 20, windowMs: UPLOAD_WINDOW_MS });
+    const rate = await limiter.check(`upload:${user.id}`);
     if (!rate.allowed) {
       return jsonError(
         429,
@@ -94,6 +99,23 @@ export async function POST(request: Request): Promise<Response> {
       throw new HttpError(400, 'El formulario no es válido', 'INVALID_FORM');
     }
 
+    if (form.get('audio') !== null) {
+      throw new HttpError(
+        400,
+        'El audio de vista previa no está permitido; solo se admite .sloopsong y portada opcional',
+        'INVALID_FORM',
+      );
+    }
+
+    const ip = clientKey(request);
+    const turnstile = await verifyTurnstileToken(
+      formString(form, 'turnstileToken') || undefined,
+      ip === 'local' ? undefined : ip,
+    );
+    if (!turnstile.ok) {
+      return jsonError(turnstile.status, turnstile.message, turnstile.code);
+    }
+
     const fileEntry = form.get('file');
     if (!isFile(fileEntry) || fileEntry.size <= 0) {
       throw new HttpError(400, 'Falta el archivo .sloopsong', 'FILE_REQUIRED');
@@ -110,7 +132,6 @@ export async function POST(request: Request): Promise<Response> {
       .filter((t) => t.length > 0);
 
     const cover = await optionalFile(form.get('cover'), 'cover');
-    const audio = await optionalFile(form.get('audio'), 'audio');
 
     const created = await createSongFromUpload(db, getStorage(), user.id, {
       file: { bytes: file.bytes, originalName: file.originalName ?? '', mime: file.mime },
@@ -119,8 +140,9 @@ export async function POST(request: Request): Promise<Response> {
       description,
       tags,
       cover,
-      audio,
     });
+
+    revalidateTag(CATALOG_TAG, { expire: 0 });
 
     return json(
       {

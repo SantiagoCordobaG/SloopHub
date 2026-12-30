@@ -4,15 +4,14 @@ import { notFound } from 'next/navigation';
 import ListCard from '@/components/ListCard';
 import SongCard from '@/components/SongCard';
 import { Avatar, EmptyPanel, SectionTitle } from '@/components/ui';
-import { getDb } from '@/lib/db';
 import { formatCount, formatDate } from '@/lib/format';
-import { getProfile } from '@/lib/queries';
+import { getCachedProfile } from '@/lib/cached-queries';
 
 export const dynamic = 'force-dynamic';
 
 export async function generateMetadata({ params }: { params: Promise<{ username: string }> }): Promise<Metadata> {
   const { username } = await params;
-  const data = await getProfile(await getDb(), username);
+  const data = await getCachedProfile(username);
   if (!data) return { title: 'Creador no encontrado' };
   return {
     title: `${data.user.displayName} (@${data.user.username})`,
@@ -22,7 +21,7 @@ export async function generateMetadata({ params }: { params: Promise<{ username:
 
 export default async function ProfilePage({ params }: { params: Promise<{ username: string }> }) {
   const { username } = await params;
-  const data = await getProfile(await getDb(), username);
+  const data = await getCachedProfile(username);
   if (!data) notFound();
   const { user, songs, lists } = data;
 

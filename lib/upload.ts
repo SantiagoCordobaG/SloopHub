@@ -1,8 +1,9 @@
 /**
  * Servicio de subida y descarga de canciones `.sloopsong`.
- * Valida archivo, metadatos, portada y audio; guarda objetos en el storage
- * inyectado con claves derivadas del UUID (nunca del nombre original), inserta
- * la fila en `public.songs` en transacción y limpia los objetos si algo falla.
+ * Valida archivo, metadatos y portada; guarda objetos en el storage inyectado
+ * con claves derivadas del UUID (nunca del nombre original), inserta la fila en
+ * `public.songs` en transacción y limpia los objetos si algo falla. No se sube
+ * audio de vista previa.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -11,6 +12,7 @@ import sharp from 'sharp';
 import type { Db } from './db';
 import { HttpError } from './http';
 import { SloopError, parseSloopSong } from './sloopsong';
+import { QUOTA_LOCK_KEY, assertQuotaAvailable, resolveQuotaConfig, type QuotaConfig } from './quotas';
 import { publicUrl, type ObjectStorage } from './storage';
 import { GENRES } from './types';
 
@@ -21,7 +23,6 @@ export const MAX_COVER_DIMENSION = 600;
 export const COVER_WEBP_QUALITY = 72;
 const COVER_WEBP_EFFORT = 4;
 const MAX_COVER_INPUT_PIXELS = 24_000_000;
-export const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
 export const MIN_TITLE_LENGTH = 2;
 export const MAX_TITLE_LENGTH = 80;
 export const MAX_DESCRIPTION_LENGTH = 500;
@@ -108,33 +109,6 @@ export function detectImage(bytes: Uint8Array): DetectedImage | null {
   }
   if (bytes.length >= 12 && ascii(bytes, 0, 4) === 'RIFF' && ascii(bytes, 8, 12) === 'WEBP') {
     return { ext: 'webp', mime: 'image/webp' };
-  }
-  return null;
-}
-
-export interface DetectedAudio {
-  ext: 'mp3' | 'ogg' | 'wav' | 'm4a';
-  mime: string;
-  extensions: string[];
-}
-
-/** Detecta MP3, OGG, WAV o M4A por magic bytes. */
-export function detectAudio(bytes: Uint8Array): DetectedAudio | null {
-  if (bytes.length >= 4 && ascii(bytes, 0, 4) === 'OggS') {
-    return { ext: 'ogg', mime: 'audio/ogg', extensions: ['.ogg', '.oga'] };
-  }
-  if (bytes.length >= 12 && ascii(bytes, 0, 4) === 'RIFF' && ascii(bytes, 8, 12) === 'WAVE') {
-    return { ext: 'wav', mime: 'audio/wav', extensions: ['.wav'] };
-  }
-  if (bytes.length >= 12 && ascii(bytes, 4, 8) === 'ftyp') {
-    return { ext: 'm4a', mime: 'audio/mp4', extensions: ['.m4a', '.mp4'] };
-  }
-  if (
-    bytes.length >= 3 &&
-    ((bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) ||
-      (bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xe0) === 0xe0))
-  ) {
-    return { ext: 'mp3', mime: 'audio/mpeg', extensions: ['.mp3'] };
   }
   return null;
 }
@@ -273,8 +247,9 @@ export interface CreateSongInput {
   description?: string;
   tags?: string[];
   cover?: UploadFileInput | null;
-  audio?: UploadFileInput | null;
   now?: Date;
+  /** Sobrescribe cuotas del entorno (tests). */
+  quota?: Partial<QuotaConfig>;
 }
 
 export interface CreatedSong {
@@ -403,39 +378,6 @@ async function prepareCover(cover: UploadFileInput): Promise<PreparedCover> {
   return { keySuffix: 'webp', bytes: new Uint8Array(output), contentType: 'image/webp' };
 }
 
-function prepareAudio(audio: UploadFileInput): PreparedCover {
-  if (audio.bytes.length > MAX_AUDIO_BYTES) {
-    throw new HttpError(413, 'El audio no puede superar los 15 MB', 'FILE_TOO_LARGE');
-  }
-  const detected = detectAudio(audio.bytes);
-  if (!detected) {
-    throw new HttpError(
-      400,
-      'El audio debe ser MP3, OGG, WAV o M4A',
-      'INVALID_AUDIO',
-    );
-  }
-  const ext = extnameLower(audio.originalName);
-  if (ext && !detected.extensions.includes(ext)) {
-    throw new HttpError(
-      400,
-      'La extensión del audio no coincide con su contenido',
-      'INVALID_AUDIO',
-    );
-  }
-  if (typeof audio.mime === 'string' && audio.mime.trim() !== '') {
-    const mime = audio.mime.trim().toLowerCase();
-    const allowed =
-      mime.startsWith('audio/') ||
-      mime === 'application/ogg' ||
-      mime === 'application/octet-stream';
-    if (!allowed) {
-      throw new HttpError(400, 'El tipo MIME del audio no es válido', 'INVALID_AUDIO');
-    }
-  }
-  return { keySuffix: detected.ext, bytes: audio.bytes, contentType: detected.mime };
-}
-
 export async function createSongFromUpload(
   db: Db,
   storage: ObjectStorage,
@@ -498,25 +440,20 @@ export async function createSongFromUpload(
         bytes: new Uint8Array(Buffer.from(renderCoverSvg({ title, genre }), 'utf8')),
         contentType: 'image/svg+xml',
       };
-  const preparedAudio = input.audio ? prepareAudio(input.audio) : null;
+  const storageBytes = file.bytes.length + preparedCover.bytes.length;
+  const quotaConfig = resolveQuotaConfig(input.quota);
+  // Comprobación temprana antes de escribir objetos en storage.
+  await assertQuotaAvailable(db, userId, storageBytes, quotaConfig);
 
   const id = crypto.randomUUID();
   const slug = await uniqueSlug(db, title);
   const songKey = `songs/${id}.sloopsong`;
   const coverKey = `covers/${id}.${preparedCover.keySuffix}`;
-  const audioKey = preparedAudio ? `audio/${id}.${preparedAudio.keySuffix}` : null;
 
   const toWrite: { key: string; bytes: Uint8Array; contentType: string }[] = [
     { key: songKey, bytes: file.bytes, contentType: 'application/octet-stream' },
     { key: coverKey, bytes: preparedCover.bytes, contentType: preparedCover.contentType },
   ];
-  if (preparedAudio && audioKey) {
-    toWrite.push({
-      key: audioKey,
-      bytes: preparedAudio.bytes,
-      contentType: preparedAudio.contentType,
-    });
-  }
 
   const written: string[] = [];
   const cleanup = async (): Promise<void> => {
@@ -537,15 +474,18 @@ export async function createSongFromUpload(
 
     const fileSha256 = sha256Hex(file.bytes);
     const coverUrl = publicUrl(coverKey);
-    const audioUrl = audioKey ? publicUrl(audioKey) : null;
     const createdAt = input.now ?? new Date();
 
     await db.transaction(async (tx) => {
+      // Serializa las subidas para que la cuota no tenga carreras.
+      await tx.query('SELECT pg_advisory_xact_lock($1)', [QUOTA_LOCK_KEY]);
+      await assertQuotaAvailable(tx, userId, storageBytes, quotaConfig);
       await tx.query(
         `INSERT INTO public.songs (
            id, slug, title, creator_id, genre, description, tags, bpm, musical_key,
            duration_sec, firmware, format_version, sections, tracks, pattern_length,
-           file_url, file_bytes, file_crc, file_sha256, cover_url, audio_url, created_at
+           file_url, file_bytes, file_crc, file_sha256, cover_url, created_at,
+           storage_bytes
          ) VALUES (
            $1, $2, $3, $4, $5, $6, $7::text[], $8, $9,
            $10, $11, $12, $13::jsonb, $14::jsonb, $15,
@@ -572,8 +512,8 @@ export async function createSongFromUpload(
           project.crc32,
           fileSha256,
           coverUrl,
-          audioUrl,
           createdAt,
+          storageBytes,
         ],
       );
     });

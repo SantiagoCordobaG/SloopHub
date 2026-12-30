@@ -3,6 +3,7 @@
 import { useEffect, useId, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { AuthMode, AuthResult, LoginInput, RegisterInput } from '@/context/AuthContext';
 import Modal from './Modal';
+import TurnstileWidget from './TurnstileWidget';
 import { Icon } from './ui';
 
 interface AuthModalProps {
@@ -15,6 +16,7 @@ interface AuthModalProps {
 }
 
 const USERNAME_RE = /^[a-z0-9_]{3,24}$/;
+const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() ?? '';
 
 export default function AuthModal({
   open,
@@ -30,10 +32,14 @@ export default function AuthModal({
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     setError(null);
     setPassword('');
+    setTurnstileToken(null);
+    setAttempt((n) => n + 1);
   }, [mode, open]);
 
   const errorId = `${uid}-error`;
@@ -71,6 +77,10 @@ export default function AuthModal({
       setError('La contraseña es obligatoria.');
       return;
     }
+    if (TURNSTILE_SITE_KEY && !turnstileToken) {
+      setError('Completa la verificación anti-bots.');
+      return;
+    }
     if (mode === 'register') {
       if (!USERNAME_RE.test(cleanUser)) {
         setError('El usuario debe tener 3–24 caracteres y solo letras minúsculas, números o _.');
@@ -87,11 +97,21 @@ export default function AuthModal({
     }
     setSubmitting(true);
     try {
+      const token = turnstileToken ?? undefined;
       const result =
         mode === 'login'
-          ? await login({ username: cleanUser, password })
-          : await register({ username: cleanUser, displayName: cleanDisplayName, password });
-      if (!result.ok) setError(result.error);
+          ? await login({ username: cleanUser, password, turnstileToken: token })
+          : await register({
+              username: cleanUser,
+              displayName: cleanDisplayName,
+              password,
+              turnstileToken: token,
+            });
+      if (!result.ok) {
+        setError(result.error);
+        setTurnstileToken(null);
+        setAttempt((n) => n + 1);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -200,6 +220,8 @@ export default function AuthModal({
               </p>
             )}
           </div>
+
+          <TurnstileWidget key={attempt} action={mode} onToken={setTurnstileToken} />
 
           {error && (
             <p className="form-error" id={errorId} role="alert">

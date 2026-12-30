@@ -2,9 +2,8 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import SongCard from '@/components/SongCard';
 import { Avatar, SectionTitle } from '@/components/ui';
-import { getDb } from '@/lib/db';
 import { formatCount, genreColor } from '@/lib/format';
-import { getExplore } from '@/lib/queries';
+import { getCachedExplore } from '@/lib/cached-queries';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,7 +13,7 @@ export const metadata: Metadata = {
 };
 
 export default async function ExplorePage() {
-  const data = await getExplore(await getDb());
+  const data = await getCachedExplore();
 
   return (
     <div className="page page--explore">

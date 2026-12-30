@@ -1,7 +1,7 @@
 /**
  * Almacenamiento de objetos (solo servidor): adaptador local en `UPLOAD_DIR`
  * (o `data/uploads`) y adaptador Cloudflare R2 con `@aws-sdk/client-s3`
- * (carga diferida). Las claves tienen forma estricta `songs|covers|audio/...`
+ * (carga diferida). Las claves tienen forma estricta `songs|covers/...`
  * y nunca se derivan del nombre original de un archivo.
  */
 import fs from 'node:fs/promises';
@@ -18,7 +18,7 @@ export interface R2Config {
 type Env = Record<string, string | undefined>;
 
 const OBJECT_KEY_RE =
-  /^(songs|covers|audio)\/[a-z0-9][a-z0-9-]*\.(sloopsong|svg|png|jpg|jpeg|webp|mp3|ogg|wav|m4a)$/;
+  /^(songs|covers)\/[a-z0-9][a-z0-9-]*\.(sloopsong|svg|png|jpg|jpeg|webp)$/;
 
 function readEnv(env: Env, key: string): string {
   return (env[key] ?? '').trim();
@@ -63,14 +63,6 @@ export function contentTypeForKey(key: string): string {
       return 'image/jpeg';
     case 'webp':
       return 'image/webp';
-    case 'mp3':
-      return 'audio/mpeg';
-    case 'ogg':
-      return 'audio/ogg';
-    case 'wav':
-      return 'audio/wav';
-    case 'm4a':
-      return 'audio/mp4';
     default:
       return 'application/octet-stream';
   }
@@ -235,6 +227,7 @@ export function createR2Storage(config: R2Config, deps: R2StorageDeps = {}): Obj
           Key: key,
           Body: bytes,
           ContentType: contentType,
+          CacheControl: 'public, max-age=31536000, immutable',
         }),
       );
     },

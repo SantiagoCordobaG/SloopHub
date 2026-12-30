@@ -8,7 +8,6 @@ export interface LibraryViewParams {
   bpmMin: string;
   bpmMax: string;
   firmware: string;
-  preview: boolean;
   sort: 'popular' | 'newest';
   browse: 'all' | 'trending' | 'newest';
   view: 'grid' | 'list';
@@ -20,7 +19,6 @@ export const DEFAULT_LIBRARY_PARAMS: LibraryViewParams = {
   bpmMin: '',
   bpmMax: '',
   firmware: '',
-  preview: false,
   sort: 'popular',
   browse: 'all',
   view: 'grid',
@@ -48,7 +46,6 @@ export function parseLibraryParams(sp: SearchParamsRecord): LibraryViewParams {
     bpmMin: read(sp, 'bpmMin'),
     bpmMax: read(sp, 'bpmMax'),
     firmware: read(sp, 'firmware'),
-    preview: read(sp, 'preview') === '1',
     sort: sortRaw === 'newest' ? 'newest' : 'popular',
     browse: browseRaw === 'trending' ? 'trending' : browseRaw === 'newest' ? 'newest' : 'all',
     view: read(sp, 'view') === 'list' ? 'list' : 'grid',
@@ -62,7 +59,6 @@ export function filtersFromParams(p: LibraryViewParams, limit = 24): SongFilters
     bpmMin: isValidBpm(p.bpmMin),
     bpmMax: isValidBpm(p.bpmMax),
     firmware: p.firmware || undefined,
-    hasAudio: p.preview ? true : undefined,
     sort: p.sort,
     limit,
     offset: 0,
@@ -76,7 +72,6 @@ export function buildLibraryQuery(p: LibraryViewParams): string {
   if (p.bpmMin) qs.set('bpmMin', p.bpmMin);
   if (p.bpmMax) qs.set('bpmMax', p.bpmMax);
   if (p.firmware) qs.set('firmware', p.firmware);
-  if (p.preview) qs.set('preview', '1');
   if (p.sort === 'newest') qs.set('sort', 'newest');
   if (p.browse !== 'all') qs.set('browse', p.browse);
   if (p.view === 'list') qs.set('view', 'list');

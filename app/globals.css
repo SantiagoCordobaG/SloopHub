@@ -2830,24 +2830,6 @@ a.breadcrumb__root:hover {
   border: 1px solid var(--line);
 }
 
-.chosen-audio {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 6px;
-}
-
-.chosen-audio__name {
-  font-size: 13px;
-  color: var(--fg-muted);
-  overflow-wrap: anywhere;
-}
-
-.chosen-audio audio {
-  width: 100%;
-  height: 36px;
-}
-
 .form-help {
   display: flex;
   align-items: flex-start;

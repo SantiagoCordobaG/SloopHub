@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { usePlayer } from '@/context/PlayerContext';
 import { formatTime } from '@/lib/format';
 import { Icon } from './ui';
@@ -17,16 +17,17 @@ export default function PlayerBar() {
     toggle,
     next,
     prev,
-    seek,
     setVolume,
     toggleMute,
   } = usePlayer();
   const router = useRouter();
+  const pathname = usePathname();
 
   if (!current) return null;
   const dur = duration || current.durationSec || 0;
   const pct = dur > 0 ? Math.min(100, Math.max(0, (time / dur) * 100)) : 0;
   const songHref = `/song/${current.slug}`;
+  if (pathname === songHref) return null;
 
   return (
     <>
@@ -66,17 +67,18 @@ export default function PlayerBar() {
           </div>
           <div className="player__progress">
             <span className="player__time">{formatTime(time)}</span>
-            <input
-              type="range"
-              className="range range--progress"
-              min={0}
-              max={Math.max(dur, 0.1)}
-              step={0.1}
-              value={Math.min(time, dur || 0)}
-              onChange={(e) => seek(Number(e.target.value))}
+            <div
+              className="sloop-progress"
+              style={{ flex: 1 }}
+              role="progressbar"
               aria-label="Progreso de reproducción"
+              aria-valuemin={0}
+              aria-valuemax={Math.round(dur * 100) / 100}
+              aria-valuenow={Math.round(time * 100) / 100}
               aria-valuetext={`${formatTime(time)} de ${formatTime(dur)}`}
-            />
+            >
+              <span className="sloop-progress__fill" style={{ width: `${pct}%` }} />
+            </div>
             <span className="player__time">{formatTime(dur)}</span>
           </div>
         </div>

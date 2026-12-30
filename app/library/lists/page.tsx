@@ -2,8 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import ListCard from '@/components/ListCard';
 import { EmptyPanel, Icon } from '@/components/ui';
-import { getDb } from '@/lib/db';
-import { getPublicLists } from '@/lib/queries';
+import { getCachedPublicLists } from '@/lib/cached-queries';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,7 +12,7 @@ export const metadata: Metadata = {
 };
 
 export default async function ListsPage() {
-  const lists = await getPublicLists(await getDb());
+  const lists = await getCachedPublicLists();
 
   return (
     <div className="page page--lists">

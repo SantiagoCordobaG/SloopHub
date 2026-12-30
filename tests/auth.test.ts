@@ -18,7 +18,7 @@ import {
   shouldUseSecureCookie,
   verifyPassword,
 } from '../lib/auth';
-import { createRateLimiter } from '../lib/rate-limit';
+import { createDbRateLimiter } from '../lib/rate-limit';
 import { isSameOrigin } from '../lib/http';
 
 let db: Db;
@@ -317,43 +317,83 @@ test('shouldUseSecureCookie según COOKIE_SECURE y NODE_ENV', () => {
   assert.equal(shouldUseSecureCookie({}), false);
 });
 
-test('rate limiter: permite hasta el límite, bloquea y vuelve a permitir tras la ventana', () => {
+test('migración 0003: rate_limits con RLS e índice; songs.storage_bytes bigint', async () => {
+  const table = await db.one<{ relrowsecurity: boolean }>(
+    `SELECT c.relrowsecurity
+       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relname = 'rate_limits'`,
+  );
+  assert.equal(table?.relrowsecurity, true);
+
+  const policies = await db.query<{ tablename: string }>(
+    `SELECT tablename FROM pg_policies
+      WHERE schemaname = 'public' AND tablename = 'rate_limits'`,
+  );
+  assert.equal(policies.length, 0);
+
+  const index = await db.one<{ indexname: string }>(
+    `SELECT indexname FROM pg_indexes
+      WHERE schemaname = 'public' AND tablename = 'rate_limits' AND indexname = 'idx_rate_limits_reset_at'`,
+  );
+  assert.ok(index);
+
+  const column = await db.one<{ data_type: string; is_nullable: string; column_default: string | null }>(
+    `SELECT data_type, is_nullable, column_default FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'songs' AND column_name = 'storage_bytes'`,
+  );
+  assert.equal(column?.data_type, 'bigint');
+  assert.equal(column?.is_nullable, 'NO');
+  assert.equal(column?.column_default, '0');
+});
+
+test('rate limiter BD: permite hasta el límite, bloquea y se reinicia con el reloj inyectado', async () => {
   let current = 1_000_000;
-  const limiter = createRateLimiter({
+  const limiter = createDbRateLimiter(db, {
     limit: 3,
     windowMs: 60_000,
     now: () => current,
   });
   for (let i = 0; i < 3; i += 1) {
-    const res = limiter.check('1.2.3.4');
+    const res = await limiter.check('rl:basic:a');
     assert.equal(res.allowed, true);
     assert.equal(res.retryAfterSec, 0);
   }
-  const blocked = limiter.check('1.2.3.4');
+  const blocked = await limiter.check('rl:basic:a');
   assert.equal(blocked.allowed, false);
   assert.ok(blocked.retryAfterSec > 0);
 
   // Otra clave no se ve afectada.
-  assert.equal(limiter.check('5.6.7.8').allowed, true);
+  assert.equal((await limiter.check('rl:basic:b')).allowed, true);
 
   current += 60_001;
-  const afterWindow = limiter.check('1.2.3.4');
+  const afterWindow = await limiter.check('rl:basic:a');
   assert.equal(afterWindow.allowed, true);
   assert.equal(afterWindow.retryAfterSec, 0);
 });
 
-test('rate limiter: poda claves para no crecer sin control', () => {
-  let current = 0;
-  const limiter = createRateLimiter({
-    limit: 1,
-    windowMs: 1000,
-    now: () => current,
-    maxKeys: 5,
-  });
-  for (let i = 0; i < 20; i += 1) limiter.check(`k${i}`);
+test('rate limiter BD: dos limiters sobre la misma BD comparten contador', async () => {
+  const now = () => 2_000_000;
+  const a = createDbRateLimiter(db, { limit: 2, windowMs: 60_000, now });
+  const b = createDbRateLimiter(db, { limit: 2, windowMs: 60_000, now });
+  assert.equal((await a.check('rl:shared')).allowed, true);
+  assert.equal((await b.check('rl:shared')).allowed, true);
+  assert.equal((await a.check('rl:shared')).allowed, false);
+  const blocked = await b.check('rl:shared');
+  assert.equal(blocked.allowed, false);
+  assert.ok(blocked.retryAfterSec > 0);
+});
+
+test('rate limiter BD: poda claves expiradas', async () => {
+  let current = 5_000_000;
+  const limiter = createDbRateLimiter(db, { limit: 5, windowMs: 1000, now: () => current });
+  await limiter.check('rl:prune:k1');
+  await limiter.check('rl:prune:k2');
   current += 1001;
-  // Tras la ventana, la clave más reciente vuelve a estar disponible.
-  assert.equal(limiter.check('k19').allowed, true);
+  await limiter.check('rl:prune:k3');
+  const rows = await db.query<{ key: string }>(
+    `SELECT key FROM public.rate_limits WHERE key LIKE 'rl:prune:%' ORDER BY key`,
+  );
+  assert.deepEqual(rows.map((r) => r.key), ['rl:prune:k3']);
 });
 
 test('isSameOrigin: sin Origin permite; con Origin compara host', () => {

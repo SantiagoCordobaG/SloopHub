@@ -3,9 +3,8 @@ import Link from 'next/link';
 import Hero from '@/components/Hero';
 import SongCard from '@/components/SongCard';
 import { Avatar, SectionTitle } from '@/components/ui';
-import { getDb } from '@/lib/db';
 import { formatCount, genreColor } from '@/lib/format';
-import { getExplore } from '@/lib/queries';
+import { getCachedExplore } from '@/lib/cached-queries';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,9 +13,8 @@ export const metadata: Metadata = {
 };
 
 export default async function HomePage() {
-  const data = await getExplore(await getDb());
-  const featured =
-    data.trending.find((s) => s.hasAudio) ?? data.trending[0] ?? data.newest.find((s) => s.hasAudio) ?? data.newest[0];
+  const data = await getCachedExplore();
+  const featured = data.trending[0] ?? data.newest[0];
 
   return (
     <div className="page page--home">
